@@ -121,7 +121,20 @@ html, body {
 }
 .brand-sub { font-size: 11px; color: var(--muted); }
 
-.row { display: flex; align-items: center; gap: 10px; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+.lang-select {
+  width: auto;
+  min-width: 72px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 7px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+}
 
 .telemetry-pill {
   display: inline-flex;
@@ -843,17 +856,18 @@ button.primary:hover {
 
 .cv-laser-bar {
   position: absolute;
+  top: 0;
   left: 0;
   right: 0;
   height: 3px;
+  will-change: transform;
   background: linear-gradient(90deg, transparent, #38bdf8, #e0f2fe, #38bdf8, transparent);
-  box-shadow: 0 0 16px #38bdf8;
   animation: cvLaserSweep 0.9s ease-in-out infinite alternate;
 }
 
 @keyframes cvLaserSweep {
-  from { top: 4%; }
-  to { top: 94%; }
+  from { transform: translateY(12px); }
+  to { transform: translateY(260px); }
 }
 
 /* QUADRADO 2: CAIXA VERMELHA DE IDENTIFICAÇÃO EXATA DO DEFEITO */

@@ -43,7 +43,7 @@ public sealed class VisionClient
         _pending[serialNumber] = tcs;
 
         var effectiveTimeout = (IsProcessViewed?.Invoke(processType) == true)
-            ? Math.Max(_timeoutMs, 3600)
+            ? Math.Max(_timeoutMs, 4600)
             : _timeoutMs;
 
         using var cts = new CancellationTokenSource(effectiveTimeout);

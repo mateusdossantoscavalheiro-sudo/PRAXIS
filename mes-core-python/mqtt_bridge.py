@@ -63,6 +63,50 @@ class MqttBridge:
         topic = f"spBv1.0/{self.group_id}/DCMD/{self.cell_id}/{device_id}"
         self.client.publish(topic, json.dumps({"command": command}), qos=1, retain=False)
 
+    def dispatch_next_queued(self, conn, recipe_id: str) -> str | None:
+        """
+        Promove automaticamente a próxima OP na fila (FIFO) para a receita informada,
+        evitando sobrescrever ordens em execução (padrão ISA-95).
+        """
+        active = conn.execute(
+            "SELECT 1 FROM work_orders WHERE recipe_id = ? AND status IN ('DISPATCHED', 'RUNNING', 'HOLDING', 'HELD') LIMIT 1",
+            (recipe_id,),
+        ).fetchone()
+        if active:
+            return None
+
+        nxt = conn.execute(
+            """
+            SELECT w.*, r.process_type, r.params_json
+            FROM work_orders w
+            JOIN recipes r ON r.recipe_id = w.recipe_id
+            WHERE w.recipe_id = ? AND w.status = 'QUEUED'
+            ORDER BY w.created_at ASC
+            LIMIT 1
+            """,
+            (recipe_id,),
+        ).fetchone()
+        if not nxt:
+            return None
+
+        conn.execute(
+            "UPDATE work_orders SET status = 'DISPATCHED' WHERE work_order_id = ?",
+            (nxt["work_order_id"],),
+        )
+        self.publish_work_order(
+            {
+                "command": "DISPATCH_OP",
+                "work_order_id": nxt["work_order_id"],
+                "recipe_id": nxt["recipe_id"],
+                "process_type": nxt["process_type"],
+                "target_qty": nxt["target_qty"],
+                "fault_rate": nxt["fault_rate"],
+                "params": json.loads(nxt["params_json"]),
+            }
+        )
+        logger.info("OP da fila promovida automaticamente: %s (%s)", nxt["work_order_id"], nxt["process_type"])
+        return nxt["work_order_id"]
+
     def _on_connect(self, client, userdata, flags, reason_code, properties) -> None:
         if reason_code == 0:
             self.connected = True
@@ -141,9 +185,17 @@ class MqttBridge:
                 )
                 finished = now if wo_status in ("COMPLETED", "ABORTED") else None
                 conn.execute(
-                    "UPDATE work_orders SET status = ?, finished_at = COALESCE(?, finished_at) WHERE work_order_id = ?",
+                    """
+                    UPDATE work_orders
+                    SET status = ?, finished_at = COALESCE(?, finished_at)
+                    WHERE work_order_id = ? AND status NOT IN ('COMPLETED', 'SHORT_CLOSED', 'ABORTED')
+                    """,
                     (wo_status, finished, wo_id),
                 )
+                if wo_status in ("COMPLETED", "ABORTED"):
+                    row = conn.execute("SELECT recipe_id FROM work_orders WHERE work_order_id = ?", (wo_id,)).fetchone()
+                    if row:
+                        self.dispatch_next_queued(conn, row["recipe_id"])
 
         elif event_type == "STEP_COMPLETED":
             conn.execute(
@@ -187,7 +239,11 @@ class MqttBridge:
                     """
                     UPDATE work_orders
                     SET produced_qty = ?, ok_qty = ?, nok_qty = ?, status = ?, finished_at = COALESCE(?, finished_at)
-                    WHERE work_order_id = ?
+                    WHERE work_order_id = ? AND status NOT IN ('SHORT_CLOSED', 'ABORTED')
                     """,
                     (produced, ok_qty, nok_qty, wo_status, finished, wo_id),
                 )
+                if wo_status == "COMPLETED":
+                    row = conn.execute("SELECT recipe_id FROM work_orders WHERE work_order_id = ?", (wo_id,)).fetchone()
+                    if row:
+                        self.dispatch_next_queued(conn, row["recipe_id"])

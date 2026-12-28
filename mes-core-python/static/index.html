@@ -40,14 +40,20 @@
     </div>
 
     <div class="topbar-actions">
-      <button id="themeToggle" class="btn btn-ghost" type="button" title="Alternar Dark / Light Mode">
-        Tema: Escuro
+      <select id="langSelect" class="lang-select mono" title="Language / Idioma">
+        <option value="en">EN</option>
+        <option value="pt-BR">PT-BR</option>
+        <option value="es">ES</option>
+        <option value="de">DE</option>
+      </select>
+      <button id="themeToggle" class="btn btn-ghost" type="button" title="Toggle Dark / Light Mode">
+        Theme: Dark
       </button>
       <div id="userBadge" class="user-badge hidden">
         <span class="user-avatar" id="userAvatar">OP</span>
         <span id="userLabel"></span>
       </div>
-      <button id="logoutBtn" class="btn btn-outline hidden" type="button">Encerrar Sessão</button>
+      <button id="logoutBtn" class="btn btn-outline hidden" type="button" data-i18n="logout">Sign Out</button>
     </div>
   </header>
 
@@ -55,11 +61,10 @@
   <main id="loginView" class="auth-stage">
     <section class="auth-shell">
       <div class="auth-info">
-        <span class="eyebrow">ISA-95 NÍVEL 3 · IEC 62443 ZONA 3</span>
-        <h2>Controle de Execução de Manufatura &amp; Genealogia</h2>
-        <p class="muted">
-          Despacho de Ordens de Produção via Sparkplug B, supervisão de estados PackML,
-          cálculo de OEE em tempo real e rastreabilidade unitária auditável por Número de Série.
+        <span class="eyebrow" data-i18n="auth_eyebrow">ISA-95 LEVEL 3 · IEC 62443 ZONE 3</span>
+        <h2 data-i18n="auth_title">Manufacturing Execution &amp; Genealogy</h2>
+        <p class="muted" data-i18n="auth_desc">
+          Work Order dispatch via Sparkplug B, PackML state supervision, real-time OEE calculation, and auditable serial-number genealogy.
         </p>
 
         <div class="spec-list">
@@ -80,27 +85,27 @@
 
       <form id="loginForm" class="auth-panel">
         <div class="auth-panel-header">
-          <span class="eyebrow">AUTENTICAÇÃO DE OPERADOR</span>
-          <h1>Acesso ao Painel MES</h1>
-          <p class="muted">Sessão criptografada via cookie <code>HttpOnly</code>. Primeiro acesso local em <a href="/local-admin" class="inline-link">/local-admin</a>.</p>
+          <span class="eyebrow" data-i18n="auth_panel_eyebrow">OPERATOR AUTHENTICATION</span>
+          <h1 data-i18n="auth_login_title">MES Panel Access</h1>
+          <p class="muted"><span data-i18n="auth_login_sub">Encrypted HttpOnly cookie session. First local setup at</span> <a href="/local-admin" class="inline-link">/local-admin</a>.</p>
         </div>
 
         <div class="form-stack">
           <div class="field">
-            <label for="loginUser">Identificador</label>
-            <input id="loginUser" name="username" placeholder="Digite seu usuário" required autocomplete="username" />
+            <label for="loginUser" data-i18n="lbl_user">Username</label>
+            <input id="loginUser" name="username" data-i18n-ph="ph_user" placeholder="Enter your username" required autocomplete="username" />
           </div>
 
           <div class="field">
-            <label for="loginPass">Senha</label>
+            <label for="loginPass" data-i18n="lbl_pass">Password</label>
             <div class="input-action-wrap">
               <input id="loginPass" name="password" type="password" placeholder="••••••••" required autocomplete="current-password" />
-              <button type="button" id="togglePassBtn" class="input-action-btn" tabindex="-1">Mostrar</button>
+              <button type="button" id="togglePassBtn" class="input-action-btn" tabindex="-1" data-i18n="show">Show</button>
             </div>
           </div>
 
           <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn">
-            <span>Iniciar Sessão Operacional</span>
+            <span data-i18n="btn_login">Start Operational Session</span>
           </button>
           <div id="loginError" class="status-banner err hidden"></div>
         </div>
@@ -114,9 +119,9 @@
     <section class="kpi-grid" id="oeeCards">
       <article class="card kpi-card" data-kpi="oee">
         <div class="kpi-info">
-          <span class="eyebrow">EFICIÊNCIA GLOBAL</span>
+          <span class="eyebrow" data-i18n="kpi_oee">OVERALL EFFICIENCY</span>
           <div class="kpi-value mono" id="kpiOeeVal">0.0%</div>
-          <div class="kpi-sub muted" id="kpiOeeSub">Disp × Perf × Qual</div>
+          <div class="kpi-sub muted" id="kpiOeeSub" data-i18n="kpi_oee_sub">Avail × Perf × Qual</div>
         </div>
         <div class="gauge-wrap">
           <svg class="radial-gauge" viewBox="0 0 80 80">
@@ -129,9 +134,9 @@
 
       <article class="card kpi-card" data-kpi="availability">
         <div class="kpi-info">
-          <span class="eyebrow">DISPONIBILIDADE</span>
+          <span class="eyebrow" data-i18n="kpi_avail">AVAILABILITY</span>
           <div class="kpi-value mono" id="kpiAvailVal">0.0%</div>
-          <div class="kpi-sub muted" id="kpiAvailSub">0/4 ativos online</div>
+          <div class="kpi-sub muted" id="kpiAvailSub">0/4 assets online</div>
         </div>
         <div class="gauge-wrap">
           <svg class="radial-gauge" viewBox="0 0 80 80">
@@ -144,9 +149,9 @@
 
       <article class="card kpi-card" data-kpi="performance">
         <div class="kpi-info">
-          <span class="eyebrow">PERFORMANCE</span>
+          <span class="eyebrow" data-i18n="kpi_perf">PERFORMANCE</span>
           <div class="kpi-value mono" id="kpiPerfVal">0.0%</div>
-          <div class="kpi-sub muted" id="kpiPerfSub">Cadência nominal</div>
+          <div class="kpi-sub muted" id="kpiPerfSub" data-i18n="kpi_perf_sub">Nominal cadence</div>
         </div>
         <div class="gauge-wrap">
           <svg class="radial-gauge" viewBox="0 0 80 80">
@@ -159,7 +164,7 @@
 
       <article class="card kpi-card" data-kpi="quality">
         <div class="kpi-info">
-          <span class="eyebrow">QUALIDADE DE VISÃO</span>
+          <span class="eyebrow" data-i18n="kpi_qual">VISION QUALITY</span>
           <div class="kpi-value mono" id="kpiQualVal">100.0%</div>
           <div class="kpi-sub muted" id="kpiQualSub">0 OK · 0 NOK</div>
         </div>
@@ -178,8 +183,8 @@
       <article class="card panel-card">
         <div class="card-header">
           <div>
-            <span class="eyebrow">SUPERVISÃO PACKML (ISA-TR88.00.02)</span>
-            <h2>Ativos da Célula Industrial</h2>
+            <span class="eyebrow" data-i18n="assets_eyebrow">PACKML SUPERVISION (ISA-TR88.00.02)</span>
+            <h2 data-i18n="assets_title">Industrial Cell Assets</h2>
           </div>
           <span class="pill mono" id="assetsSummaryPill">0 / 4 ONLINE</span>
         </div>
@@ -189,15 +194,15 @@
       <article class="card panel-card">
         <div class="card-header">
           <div>
-            <span class="eyebrow">DESPACHO SPARKPLUG B · DCMD</span>
-            <h2>Nova Ordem de Produção</h2>
+            <span class="eyebrow" data-i18n="wo_eyebrow">SPARKPLUG B DISPATCH · DCMD</span>
+            <h2 data-i18n="wo_title">New Work Order</h2>
           </div>
           <span class="pill mono">QOS 1</span>
         </div>
 
         <form id="woForm" class="form-stack">
           <div class="field">
-            <label for="recipeSelect">Receita de Manufatura</label>
+            <label for="recipeSelect" data-i18n="lbl_recipe">Manufacturing Recipe</label>
             <select name="recipe_id" id="recipeSelect"></select>
           </div>
 
@@ -205,7 +210,7 @@
 
           <div class="field">
             <div class="field-row">
-              <label for="targetQtyInput">Tamanho do Lote (Peças)</label>
+              <label for="targetQtyInput" data-i18n="lbl_qty">Batch Size (Parts)</label>
               <div class="preset-chips">
                 <button type="button" class="chip-btn" data-qty="5">5</button>
                 <button type="button" class="chip-btn" data-qty="10">10</button>
@@ -218,14 +223,14 @@
 
           <div class="field">
             <div class="field-row">
-              <label for="faultRange">Injeção de Falha Simulada</label>
+              <label for="faultRange" data-i18n="lbl_fault">Simulated Fault Injection</label>
               <span id="faultBadge" class="pill mono">0% · NOMINAL</span>
             </div>
             <input id="faultRange" name="fault_rate" type="range" min="0" max="1" step="0.05" value="0" class="range-slider" />
           </div>
 
           <button type="submit" class="btn btn-primary btn-block" id="dispatchBtn">
-            <span>Despachar Ordem para Célula OT</span>
+            <span data-i18n="btn_dispatch">Dispatch Order to OT Cell</span>
           </button>
         </form>
       </article>
@@ -235,13 +240,14 @@
     <section class="card panel-card">
       <div class="card-header">
         <div>
-          <span class="eyebrow">EXECUÇÃO DE LOTES</span>
-          <h2>Fila e Histórico de Ordens de Produção</h2>
+          <span class="eyebrow" data-i18n="table_eyebrow">BATCH EXECUTION</span>
+          <h2 data-i18n="table_title">Work Order Queue &amp; History</h2>
         </div>
         <div class="filter-tabs" id="woFilterTabs">
-          <button type="button" class="tab-btn active" data-filter="ALL">Todas</button>
-          <button type="button" class="tab-btn" data-filter="RUNNING">Em Execução</button>
-          <button type="button" class="tab-btn" data-filter="COMPLETED">Concluídas</button>
+          <button type="button" class="tab-btn active" data-filter="ALL" data-i18n="tab_all">All</button>
+          <button type="button" class="tab-btn" data-filter="QUEUED" data-i18n="tab_queued">Queued</button>
+          <button type="button" class="tab-btn" data-filter="RUNNING" data-i18n="tab_running">Running</button>
+          <button type="button" class="tab-btn" data-filter="COMPLETED" data-i18n="tab_completed">Completed</button>
         </div>
       </div>
 
@@ -249,13 +255,14 @@
         <table>
           <thead>
             <tr>
-              <th>Ordem</th>
-              <th>Receita</th>
-              <th>Progresso do Lote</th>
-              <th>Inspeção (OK / NOK)</th>
-              <th>Falha Injetada</th>
-              <th>Status</th>
-              <th>Operador</th>
+              <th data-i18n="th_order">Order</th>
+              <th data-i18n="th_recipe">Recipe</th>
+              <th data-i18n="th_progress">Batch Progress</th>
+              <th data-i18n="th_inspection">Inspection (OK / NOK)</th>
+              <th data-i18n="th_fault">Fault Rate</th>
+              <th data-i18n="th_status">Status</th>
+              <th data-i18n="th_operator">Operator</th>
+              <th data-i18n="th_actions">Actions</th>
             </tr>
           </thead>
           <tbody id="woTable"></tbody>
@@ -267,32 +274,32 @@
     <section class="card panel-card" id="genealogySection">
       <div class="card-header">
         <div>
-          <span class="eyebrow">RASTREABILIDADE UNITÁRIA &amp; LAUDO DE VISÃO</span>
-          <h2>Inspetor de Genealogia por Número de Série (SN)</h2>
+          <span class="eyebrow" data-i18n="gen_eyebrow">UNIT TRACEABILITY &amp; VISION VERDICT</span>
+          <h2 data-i18n="gen_title">Serial Number (SN) Genealogy Inspector</h2>
         </div>
-        <button type="button" id="toggleRawJsonBtn" class="btn btn-ghost btn-sm hidden">Ver JSON Bruto</button>
+        <button type="button" id="toggleRawJsonBtn" class="btn btn-ghost btn-sm hidden" data-i18n="btn_raw_json">View Raw JSON</button>
       </div>
 
       <div class="recent-sn-bar">
-        <span class="recent-sn-label mono">SELECIONAR PEÇA:</span>
+        <span class="recent-sn-label mono" data-i18n="lbl_select_part">SELECT PART:</span>
         <div class="sn-filter-group" id="snStatusFilters">
-          <button type="button" class="chip-btn active" data-snfilter="ALL">Todas</button>
+          <button type="button" class="chip-btn active" data-snfilter="ALL" data-i18n="gen_all">All</button>
           <button type="button" class="chip-btn" data-snfilter="OK">OK</button>
           <button type="button" class="chip-btn" data-snfilter="NOK">NOK</button>
         </div>
         <select id="recentUnitsSelect" class="mono sn-select">
-          <option value="">Aguardando conclusão de peças...</option>
+          <option value="">Waiting for completed parts...</option>
         </select>
       </div>
 
       <form id="genForm" class="search-bar">
-        <input id="genInput" class="mono" placeholder="Digite ou clique em um Número de Série (ex.: SN-20261227-FUR-0001)" required />
-        <button type="submit" class="btn btn-primary">Rastrear Peça</button>
+        <input id="genInput" class="mono" data-i18n-ph="gen_search_ph" placeholder="Type or select a Serial Number" required />
+        <button type="submit" class="btn btn-primary" data-i18n="btn_trace">Trace Part</button>
       </form>
 
       <div id="genVisual" class="genealogy-stage">
-        <div class="empty-state">
-          Selecione uma peça recente acima ou pesquise um <code>serial_number</code> para auditar todas as etapas de processo, ativos utilizados, tempos de ciclo e modo de visão computacional.
+        <div class="empty-state" data-i18n="gen_empty">
+          Select a recent part above or search a serial_number to audit all process steps, assets used, cycle times, and vision mode.
         </div>
       </div>
 
@@ -302,6 +309,7 @@
 
   <div id="toastContainer" class="toast-container"></div>
 
+  <script src="/static/i18n.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

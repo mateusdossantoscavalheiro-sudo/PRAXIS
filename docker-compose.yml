@@ -1,7 +1,7 @@
 # ==============================================================================
-# PRAXIS — Docker Compose (OPCIONAL)
-# O projeto foi projetado para rodar 100% nativamente no Windows via VS Code.
-# Este arquivo é apenas uma alternativa para deploy em servidores/terceiros.
+# PRAXIS — Docker Compose (OPTIONAL)
+# This project is designed to run 100% natively on Windows via VS Code.
+# This file is provided only as an optional alternative for server deployments.
 # ==============================================================================
 
 services:

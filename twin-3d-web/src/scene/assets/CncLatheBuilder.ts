@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { MachineRig } from "../AssetFactory";
+import { optimizeStaticGroup } from "./GeometryOptimizer";
 
 /**
  * Gera geometria chanfrada com mais faces para painéis metálicos e blocos usinados.
@@ -17,7 +18,7 @@ function createChamferedBox(w: number, h: number, d: number, bevel = 0.01): THRE
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: Math.max(0.002, d - bevel * 2),
     bevelEnabled: true,
-    bevelSegments: 2,
+    bevelSegments: 1,
     steps: 1,
     bevelSize: bevel,
     bevelThickness: bevel,
@@ -632,7 +633,7 @@ export function buildDetailedCncLathe(processType: string): MachineRig {
     enclosure.add(bellow);
   }
 
-  // Luminária tubular LED interna no teto da câmara iluminando o torno e a peça
+  // Luminária tubular LED interna no teto da câmara (emissiva, sem PointLight extra p/ manter 60 FPS)
   const chamberLamp = new THREE.Mesh(
     new THREE.BoxGeometry(1.25, 0.03, 0.07),
     new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xe0f2fe, emissiveIntensity: 1.5 })
@@ -640,21 +641,13 @@ export function buildDetailedCncLathe(processType: string): MachineRig {
   chamberLamp.position.set(0, 2.24, 0.34);
   enclosure.add(chamberLamp);
 
-  const internalPointLight = new THREE.PointLight(0xe0f2fe, 1.1, 3.2);
-  internalPointLight.position.set(0, 2.05, 0.22);
-  enclosure.add(internalPointLight);
-
-  // Coluna lateral esquerda (com janela/escotilha automática de carga para o robot_01!)
-  // Sem sobreposição de planos para eliminar z-fighting
-  const leftPillarBack = new THREE.Mesh(createChamferedBox(0.18, 1.72, 0.49, 0.01), matHullLight);
-  leftPillarBack.position.set(-0.93, 1.56, -0.44);
-  leftPillarBack.castShadow = true;
-  const leftPillarFront = new THREE.Mesh(createChamferedBox(0.20, 1.72, 0.34, 0.01), matHullDark);
-  leftPillarFront.position.set(-0.93, 1.56, 0.62);
-  leftPillarFront.castShadow = true;
-  const leftHeader = new THREE.Mesh(createChamferedBox(0.18, 0.42, 0.64, 0.01), matHullLight);
-  leftHeader.position.set(-0.93, 2.21, 0.125);
-  enclosure.add(leftPillarBack, leftPillarFront, leftHeader);
+  // Parede lateral esquerda fechada (o robô agora carrega/descarrega pela porta frontal!)
+  const leftSideWall = new THREE.Mesh(createChamferedBox(0.18, 1.72, 1.36, 0.012), matHullLight);
+  leftSideWall.position.set(-0.92, 1.56, -0.01);
+  leftSideWall.castShadow = true;
+  const leftFrontColumn = new THREE.Mesh(createChamferedBox(0.18, 1.72, 0.14, 0.01), matHullDark);
+  leftFrontColumn.position.set(-0.92, 1.56, 0.745);
+  enclosure.add(leftSideWall, leftFrontColumn);
 
   // Coluna lateral direita fechada bicolor + armário elétrico traseiro
   const rightSideWall = new THREE.Mesh(createChamferedBox(0.20, 1.72, 1.36, 0.012), matHullLight);
@@ -708,12 +701,13 @@ export function buildDetailedCncLathe(processType: string): MachineRig {
 
   // ============================================================================
   // 2. PORTA FRONTAL DESLIZANTE 100% SEPARADA (cnc_sliding_door)
+  // Cobre toda a abertura frontal entre leftFrontColumn (-0.83) e rightFrontColumn (+0.69)
   // ============================================================================
   const slidingDoor = new THREE.Group();
   slidingDoor.name = "cnc_sliding_door";
-  slidingDoor.position.set(-0.12, 1.515, 0.835); // Pivô próprio pronto para deslizar em X depois!
+  slidingDoor.position.set(-0.07, 1.515, 0.835); // Fechada: cobre de -0.84 a +0.70 sem frestas!
 
-  const doorW = 1.18;
+  const doorW = 1.54;
   const doorH = 1.56;
   const frameThick = 0.055;
 
@@ -1260,5 +1254,21 @@ export function buildDetailedCncLathe(processType: string): MachineRig {
 
   root.add(decals);
 
-  return { root, toolHead };
+  // Funde geometrias estáticas por subconjunto preservando porta deslizante, placa 3-castanhas e roleta!
+  optimizeStaticGroup(enclosure);
+  optimizeStaticGroup(slidingDoor);
+  optimizeStaticGroup(chuckGroup);
+  optimizeStaticGroup(latheAssembly, new Set(["cnc_chuck_3jaw"]));
+  optimizeStaticGroup(turretCarousel);
+  optimizeStaticGroup(pendantGroup);
+  optimizeStaticGroup(roofSystems);
+
+  return {
+    root,
+    toolHead,
+    slidingDoor,
+    doorClosedX: -0.07,
+    doorOpenX: 1.44,
+    rotatingChuck: chuckGroup,
+  };
 }

@@ -61,6 +61,11 @@ class PackMlCommandRequest(BaseModel):
     command: str
 
 
+class CloseWorkOrderRequest(BaseModel):
+    status: str = "SHORT_CLOSED"  # SHORT_CLOSED | ABORTED
+    reason: str
+
+
 @app.get("/")
 def index():
     return FileResponse(str(STATIC_DIR / "index.html"))
@@ -271,8 +276,8 @@ def dashboard(session: dict = Depends(require_session)):
             "SELECT step_name, duration_ms FROM execution_events"
         ).fetchall()
         ideal_map = {
-            "LOAD": 1000,
-            "UNLOAD": 1000,
+            "LOAD": 2800,
+            "UNLOAD": 2600,
             "PROCESS_FURACAO": 3000,
             "PROCESS_USINAGEM": 3200,
             "PROCESS_ESTAMPAGEM": 2400,
@@ -287,7 +292,11 @@ def dashboard(session: dict = Depends(require_session)):
                 downtime_ms += dur
             elif step in ideal_map:
                 run_ms += dur
-                ideal_ms += ideal_map[step]
+                # Compatível com ciclos antigos de 1000ms já salvos no banco
+                if step in ("LOAD", "UNLOAD") and dur < 1600:
+                    ideal_ms += 1000
+                else:
+                    ideal_ms += ideal_map[step]
 
         online_count = sum(1 for a in assets if a["is_online"])
         online_ratio = (online_count / len(assets)) if assets else 0.0
@@ -331,31 +340,130 @@ def create_work_order(req: CreateWorkOrderRequest, session: dict = Depends(requi
         recipe = conn.execute("SELECT * FROM recipes WHERE recipe_id = ?", (req.recipe_id,)).fetchone()
         if not recipe:
             raise HTTPException(status_code=404, detail="Receita não encontrada.")
-        seq = conn.execute("SELECT COUNT(*) + 1 AS n FROM work_orders").fetchone()["n"]
-        wo_id = f"OP-{seq:04d}"
+
+        # Regra MES (ISA-95): nunca sobrescrever OP ativa do mesmo processo -> enfileirar (QUEUED)
+        busy = conn.execute(
+            """
+            SELECT work_order_id FROM work_orders
+            WHERE recipe_id = ? AND status IN ('DISPATCHED', 'RUNNING', 'HOLDING', 'HELD')
+            LIMIT 1
+            """,
+            (req.recipe_id,),
+        ).fetchone()
+
+        # Sequencial seguro (mesmo se alguma OP QUEUED tiver sido excluída)
+        last = conn.execute(
+            "SELECT work_order_id FROM work_orders ORDER BY work_order_id DESC LIMIT 1"
+        ).fetchone()
+        next_num = int(last["work_order_id"].split("-")[1]) + 1 if last and "-" in last["work_order_id"] else 1
+        wo_id = f"OP-{next_num:04d}"
+
+        initial_status = "QUEUED" if busy else "DISPATCHED"
         conn.execute(
             """
             INSERT INTO work_orders (work_order_id, recipe_id, target_qty, fault_rate, status, created_by, created_at)
-            VALUES (?, ?, ?, ?, 'DISPATCHED', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (wo_id, req.recipe_id, req.target_qty, req.fault_rate, session["username"], utc_now()),
+            (wo_id, req.recipe_id, req.target_qty, req.fault_rate, initial_status, session["username"], utc_now()),
         )
         conn.commit()
     finally:
         conn.close()
 
-    mqtt_bridge.publish_work_order(
-        {
-            "command": "DISPATCH_OP",
-            "work_order_id": wo_id,
-            "recipe_id": recipe["recipe_id"],
-            "process_type": recipe["process_type"],
-            "target_qty": req.target_qty,
-            "fault_rate": req.fault_rate,
-            "params": json.loads(recipe["params_json"]),
+    if initial_status == "DISPATCHED":
+        mqtt_bridge.publish_work_order(
+            {
+                "command": "DISPATCH_OP",
+                "work_order_id": wo_id,
+                "recipe_id": recipe["recipe_id"],
+                "process_type": recipe["process_type"],
+                "target_qty": req.target_qty,
+                "fault_rate": req.fault_rate,
+                "params": json.loads(recipe["params_json"]),
+            }
+        )
+    return {
+        "work_order_id": wo_id,
+        "status": initial_status,
+        "queued_behind": busy["work_order_id"] if busy else None,
+    }
+
+
+@app.delete("/api/work-orders/{work_order_id}")
+def delete_work_order(work_order_id: str, session: dict = Depends(require_session)):
+    """
+    Regra de auditoria MES (IATF 16949): só permite excluir OP que ainda não produziu nenhuma peça
+    e esteja em CREATED ou QUEUED.
+    """
+    conn = get_conn()
+    try:
+        wo = conn.execute("SELECT * FROM work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
+        if not wo:
+            raise HTTPException(status_code=404, detail="Ordem de Produção não encontrada.")
+        if wo["produced_qty"] > 0 or wo["status"] not in ("CREATED", "QUEUED"):
+            raise HTTPException(
+                status_code=409,
+                detail="OP já iniciada/produzida não pode ser excluída. Use Encerrar c/ Motivo.",
+            )
+        conn.execute("DELETE FROM work_orders WHERE work_order_id = ?", (work_order_id,))
+        conn.commit()
+        return {"deleted": True, "work_order_id": work_order_id}
+    finally:
+        conn.close()
+
+
+@app.post("/api/work-orders/{work_order_id}/close")
+def close_work_order(work_order_id: str, req: CloseWorkOrderRequest, session: dict = Depends(require_session)):
+    """
+    Encerra uma OP incompleta/em andamento com justificativa obrigatória (SHORT_CLOSED ou ABORTED),
+    enviando ABORT ao ativo se necessário e promovendo automaticamente a próxima OP QUEUED.
+    """
+    new_status = req.status.strip().upper()
+    if new_status not in ("SHORT_CLOSED", "ABORTED"):
+        raise HTTPException(status_code=400, detail="status deve ser SHORT_CLOSED ou ABORTED.")
+    reason = req.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=400, detail="Informe um motivo obrigatório (mín. 3 caracteres).")
+
+    conn = get_conn()
+    try:
+        wo = conn.execute(
+            """
+            SELECT w.*, r.target_asset
+            FROM work_orders w
+            JOIN recipes r ON r.recipe_id = w.recipe_id
+            WHERE w.work_order_id = ?
+            """,
+            (work_order_id,),
+        ).fetchone()
+        if not wo:
+            raise HTTPException(status_code=404, detail="Ordem de Produção não encontrada.")
+        if wo["status"] in ("COMPLETED", "SHORT_CLOSED", "ABORTED"):
+            raise HTTPException(status_code=409, detail="OP já está encerrada.")
+
+        was_active = wo["status"] in ("DISPATCHED", "RUNNING", "HOLDING", "HELD")
+        conn.execute(
+            """
+            UPDATE work_orders
+            SET status = ?, close_reason = ?, finished_at = ?
+            WHERE work_order_id = ?
+            """,
+            (new_status, reason, utc_now(), work_order_id),
+        )
+
+        if was_active:
+            mqtt_bridge.publish_packml_command(wo["target_asset"], "ABORT")
+
+        promoted = mqtt_bridge.dispatch_next_queued(conn, wo["recipe_id"])
+        conn.commit()
+        return {
+            "work_order_id": work_order_id,
+            "status": new_status,
+            "close_reason": reason,
+            "promoted_next": promoted,
         }
-    )
-    return {"work_order_id": wo_id, "status": "DISPATCHED"}
+    finally:
+        conn.close()
 
 
 @app.post("/api/assets/{asset_id}/command")

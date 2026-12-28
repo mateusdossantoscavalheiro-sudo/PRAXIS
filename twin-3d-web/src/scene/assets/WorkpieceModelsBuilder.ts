@@ -1,10 +1,17 @@
 import * as THREE from "three";
+import { optimizeStaticGroup } from "./GeometryOptimizer";
+
+let sharedGrainBrushed: THREE.CanvasTexture | null = null;
+let sharedGrainRaw: THREE.CanvasTexture | null = null;
 
 /**
- * Gera textura sutil de metal escovado / marcas de serra de tarugo bruto
- * para enriquecer o realismo metálico sob iluminação PBR.
+ * Gera (e reutiliza em cache!) textura sutil de metal escovado / tarugo bruto
+ * para zero travamento de CPU durante trocas de peça em tempo real.
  */
 function createMetalGrainTexture(rawMillScale: boolean): THREE.CanvasTexture {
+  if (!rawMillScale && sharedGrainBrushed) return sharedGrainBrushed;
+  if (rawMillScale && sharedGrainRaw) return sharedGrainRaw;
+
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 256;
@@ -28,6 +35,8 @@ function createMetalGrainTexture(rawMillScale: boolean): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  if (rawMillScale) sharedGrainRaw = tex;
+  else sharedGrainBrushed = tex;
   return tex;
 }
 
@@ -693,11 +702,14 @@ export function buildProcessWorkpiece(processType: string, partState: string): T
   const proc = (processType || "FURACAO").toUpperCase();
   const st = (partState || "RAW").toUpperCase();
 
+  let built: THREE.Group;
   if (proc === "USINAGEM") {
-    return buildMachiningRotorHub(st);
+    built = buildMachiningRotorHub(st);
+  } else if (proc === "ESTAMPAGEM") {
+    built = buildStampingSheetBracket(st);
+  } else {
+    built = buildDrillingMotorCover(st);
   }
-  if (proc === "ESTAMPAGEM") {
-    return buildStampingSheetBracket(st);
-  }
-  return buildDrillingMotorCover(st);
+  optimizeStaticGroup(built);
+  return built;
 }

@@ -1,4 +1,5 @@
 import "./styles.css";
+import { getLang, LangCode, setLang, t } from "./i18n";
 import { CameraId } from "./scene/CameraRig";
 import { SceneManager } from "./scene/SceneManager";
 import { ProcessHud } from "./ui/ProcessHud";
@@ -19,22 +20,22 @@ let visionOverlay: ScannerVisionOverlay | null = null;
 let connected = false;
 let standbyRendered = false;
 
-const PROCESS_INFO: Record<string, { title: string; desc: string; assets: string[]; svg: string }> = {
+const PROCESS_INFO: Record<string, { titleKey: string; descKey: string; assets: string[]; svg: string }> = {
   FURACAO: {
-    title: "Célula de Furação CNC",
-    desc: "Furação axial de precisão com validação óptica de centroide e diâmetro via HoughCircles.",
+    titleKey: "cell_fur_title",
+    descKey: "cell_fur_desc",
     assets: ["cnc_01", "robot_01", "conveyor_01"],
     svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v11"/><path d="m9 10 3 3 3-3"/><rect x="4" y="16" width="16" height="5" rx="1"/></svg>`,
   },
   USINAGEM: {
-    title: "Célula de Usinagem & Torneamento",
-    desc: "Desbaste e acabamento cilíndrico monitorando carga de eixo, temperatura e vibração RMS.",
+    titleKey: "cell_usi_title",
+    descKey: "cell_usi_desc",
     assets: ["cnc_01", "robot_01", "conveyor_01"],
     svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3"/><path d="M12 19v3"/><path d="M2 12h3"/><path d="M19 12h3"/></svg>`,
   },
   ESTAMPAGEM: {
-    title: "Célula de Estampagem Hidráulica",
-    desc: "Conformação em prensa de 450 kN com inspeção de solidez de contorno e rebarba.",
+    titleKey: "cell_est_title",
+    descKey: "cell_est_desc",
     assets: ["press_01", "robot_01", "conveyor_01"],
     svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="4"/><path d="M12 7v7"/><rect x="6" y="14" width="12" height="3"/><path d="M3 21h18"/></svg>`,
   },
@@ -68,14 +69,14 @@ function renderHeader(): string {
             PRAXIS
             <span class="brand-tag">DIGITAL TWIN 3D</span>
           </div>
-          <div class="brand-sub">Renderização WebGL Sob Demanda${activeProcess ? ` · ${activeProcess}` : " · Painel Standby"}</div>
+          <div class="brand-sub">${activeProcess ? `${activeProcess}` : t("subtitle_standby")}</div>
         </div>
       </div>
 
       <div class="row">
         <div class="telemetry-pill">
           <span class="dot ${connected ? "online" : ""}" id="wsDot"></span>
-          <span id="wsLabel">${connected ? "OT ENGINE WS · 5050 · 20 HZ" : "OT ENGINE · RECONECTANDO"}</span>
+          <span id="wsLabel">${connected ? t("ws_online") : t("ws_offline")}</span>
         </div>
         <div class="telemetry-pill mono ${activeProcess ? "pill-run" : ""}" id="webglPill">
           WEBGL: ${webglCount}
@@ -83,20 +84,37 @@ function renderHeader(): string {
       </div>
 
       <div class="row">
-        ${activeProcess ? `<button id="backBtn" type="button">← Encerrar Cena (ESC)</button>` : ""}
-        <button id="themeBtn" type="button">Tema: ${isDark ? "Escuro" : "Claro"}</button>
+        <select id="langSelect" class="lang-select mono" title="Language / Idioma">
+          <option value="en" ${getLang() === "en" ? "selected" : ""}>EN</option>
+          <option value="pt-BR" ${getLang() === "pt-BR" ? "selected" : ""}>PT-BR</option>
+          <option value="es" ${getLang() === "es" ? "selected" : ""}>ES</option>
+          <option value="de" ${getLang() === "de" ? "selected" : ""}>DE</option>
+        </select>
+        ${activeProcess ? `<button id="backBtn" type="button">${t("exit_scene")}</button>` : ""}
+        <button id="themeBtn" type="button">${isDark ? t("theme_dark") : t("theme_light")}</button>
       </div>
     </header>
   `;
 }
 
 function bindHeader(): void {
+  document.getElementById("langSelect")?.addEventListener("change", (e) => {
+    const val = (e.target as HTMLSelectElement).value as LangCode;
+    setLang(val);
+    if (!activeProcess) mountStandbyShell();
+    else {
+      const btn = document.getElementById("themeBtn");
+      if (btn) btn.textContent = currentTheme() === "dark" ? t("theme_dark") : t("theme_light");
+      const back = document.getElementById("backBtn");
+      if (back) back.textContent = t("exit_scene");
+    }
+  });
   document.getElementById("themeBtn")?.addEventListener("click", () => {
     const next = currentTheme() === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     localStorage.setItem("praxis_theme", next);
     const btn = document.getElementById("themeBtn");
-    if (btn) btn.textContent = `Tema: ${next === "dark" ? "Escuro" : "Claro"}`;
+    if (btn) btn.textContent = next === "dark" ? t("theme_dark") : t("theme_light");
     sceneManager?.setTheme(next);
   });
   document.getElementById("backBtn")?.addEventListener("click", () => closeScene());
@@ -111,20 +129,19 @@ function mountStandbyShell(): void {
     <main class="standby-stage">
       <div class="standby-hero">
         <div>
-          <span class="eyebrow">ISA-95 NÍVEL 1/2 · ARQUITETURA SINGLE-WEBGL</span>
-          <h1>Seletor de Células do Gêmeo Digital</h1>
+          <span class="eyebrow">${t("hero_eyebrow")}</span>
+          <h1>${t("hero_title")}</h1>
           <p class="muted" style="margin:0;max-width:620px;">
-            O Motor OT em C# executa todas as Ordens de Produção simultaneamente em background.
-            Abra o Viewport 3D apenas na célula que deseja inspecionar; ao sair, <code>renderer.dispose()</code> libera 100% da GPU.
+            ${t("hero_desc")}
           </p>
         </div>
         <div class="hero-stats">
           <div class="hero-stat-box">
-            <span>CÉLULAS EM OPERAÇÃO</span>
+            <span>${t("stat_active")}</span>
             <strong class="mono" id="statActiveCells">0 / 3</strong>
           </div>
           <div class="hero-stat-box">
-            <span>PEÇAS NO LOTE ATIVO</span>
+            <span>${t("stat_produced")}</span>
             <strong class="mono" id="statTotalProduced">0</strong>
           </div>
         </div>
@@ -134,8 +151,8 @@ function mountStandbyShell(): void {
         ${standbyCells
           .map((c) => {
             const info = PROCESS_INFO[c.process_type] ?? {
-              title: c.process_type,
-              desc: "",
+              titleKey: c.process_type,
+              descKey: "",
               assets: [c.primary_asset],
               svg: "",
             };
@@ -143,12 +160,12 @@ function mountStandbyShell(): void {
               <article class="cell-card" data-cell="${c.process_type}">
                 <div class="cell-top">
                   <div class="cell-icon">${info.svg}</div>
-                  <span class="pill mono" data-badge="${c.process_type}">STANDBY</span>
+                  <span class="pill mono" data-badge="${c.process_type}">${t("standby")}</span>
                 </div>
                 <div>
                   <span class="eyebrow">${c.process_type}</span>
-                  <h2 class="cell-title">${info.title}</h2>
-                  <p class="cell-desc">${info.desc}</p>
+                  <h2 class="cell-title">${t(info.titleKey)}</h2>
+                  <p class="cell-desc">${info.descKey ? t(info.descKey) : ""}</p>
                 </div>
                 <div class="topology-tags">
                   ${info.assets.map((a) => `<span class="topo-tag">${a}</span>`).join("")}
@@ -162,7 +179,7 @@ function mountStandbyShell(): void {
                   <div class="prog-track"><div class="prog-fill" data-fill="${c.process_type}"></div></div>
                 </div>
                 <button class="primary" type="button" data-open="${c.process_type}">
-                  Inicializar Viewport 3D →
+                  ${t("open_3d")}
                 </button>
               </article>
             `;
@@ -197,12 +214,12 @@ function patchStandbyValues(): void {
 
     card?.classList.toggle("is-running", c.is_running);
     if (badge) {
-      badge.textContent = c.is_running ? `EM OPERAÇÃO · ${c.work_order_id ?? ""}` : "STANDBY";
+      badge.textContent = c.is_running ? `${t("in_op")} · ${c.work_order_id ?? ""}` : t("standby");
       badge.className = `pill mono ${c.is_running ? "pill-run" : ""}`;
     }
     if (pack) pack.textContent = `PACKML: ${c.packml_state}`;
-    if (op) op.textContent = c.work_order_id ? `Ordem ${c.work_order_id}` : "Aguardando DCMD";
-    if (qty) qty.textContent = `${c.produced_qty} / ${c.target_qty} pçs`;
+    if (op) op.textContent = c.work_order_id ? `${t("order_lbl")} ${c.work_order_id}` : t("awaiting_dcmd");
+    if (qty) qty.textContent = `${c.produced_qty} / ${c.target_qty} ${t("pcs")}`;
     if (fill) {
       const pct = c.target_qty > 0 ? Math.min(100, Math.round((c.produced_qty / c.target_qty) * 100)) : 0;
       fill.style.width = `${pct}%`;
@@ -245,10 +262,10 @@ async function openScene(processType: string): Promise<void> {
 
       <div class="cam-dock">
         <div class="cam-bar">
-          <button type="button" class="cam-btn active" data-cam="OVERVIEW"><span class="kbd">1</span> Geral · Orbit</button>
-          <button type="button" class="cam-btn" data-cam="INTERNAL"><span class="kbd">2</span> Interna</button>
-          <button type="button" class="cam-btn" data-cam="ROBOT_WRIST"><span class="kbd">3</span> Punho Robô</button>
-          <button type="button" class="cam-btn" data-cam="SCANNER"><span class="kbd">4</span> Scanner Óptico</button>
+          <button type="button" class="cam-btn active" data-cam="OVERVIEW"><span class="kbd">1</span> ${t("cam_overview")}</button>
+          <button type="button" class="cam-btn" data-cam="INTERNAL"><span class="kbd">2</span> ${t("cam_internal")}</button>
+          <button type="button" class="cam-btn" data-cam="ROBOT_WRIST"><span class="kbd">3</span> ${t("cam_robot")}</button>
+          <button type="button" class="cam-btn" data-cam="SCANNER"><span class="kbd">4</span> ${t("cam_scanner")}</button>
         </div>
         <div class="viewport-meta mono">
           <span id="fpsCounter">FPS: --</span>
@@ -324,7 +341,7 @@ ws.onStatus = (ok) => {
   const dot = document.getElementById("wsDot");
   const lbl = document.getElementById("wsLabel");
   dot?.classList.toggle("online", ok);
-  if (lbl) lbl.textContent = ok ? "OT ENGINE WS · 5050 · 20 HZ" : "OT ENGINE · RECONECTANDO";
+  if (lbl) lbl.textContent = ok ? t("ws_online") : t("ws_offline");
 };
 
 ws.onStandby = (cells) => {

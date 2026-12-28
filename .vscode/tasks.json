@@ -1,0 +1,106 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "1 · Mosquitto (1884)",
+      "type": "shell",
+      "command": "& 'C:\\Program Files\\mosquitto\\mosquitto.exe' -c mosquitto/config/mosquitto.conf -v",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "praxis"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "2 · OT Engine C# (5050)",
+      "type": "shell",
+      "command": "dotnet run",
+      "options": {
+        "cwd": "${workspaceFolder}/ot-engine-csharp"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "praxis"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "3 · MES Core (8000)",
+      "type": "shell",
+      "command": "uvicorn app:app --host 127.0.0.1 --port 8000 --reload",
+      "options": {
+        "cwd": "${workspaceFolder}/mes-core-python"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "praxis"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "4 · Vision OpenCV (8002)",
+      "type": "shell",
+      "command": "uvicorn vision_api:app --host 127.0.0.1 --port 8002",
+      "options": {
+        "cwd": "${workspaceFolder}/vision-service-python"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "praxis"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "5 · Digital Twin 3D (5173)",
+      "type": "shell",
+      "command": "npm.cmd run dev",
+      "options": {
+        "cwd": "${workspaceFolder}/twin-3d-web"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "praxis"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "PRAXIS: Start All",
+      "dependsOn": [
+        "1 · Mosquitto (1884)",
+        "2 · OT Engine C# (5050)",
+        "3 · MES Core (8000)",
+        "4 · Vision OpenCV (8002)",
+        "5 · Digital Twin 3D (5173)"
+      ],
+      "dependsOrder": "parallel",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "PRAXIS: Stop All",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -File \"${workspaceFolder}\\stop_local.ps1\"",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -26,9 +26,55 @@ const savedTheme = localStorage.getItem("praxis_theme") || "dark";
 root.setAttribute("data-theme", savedTheme);
 function syncThemeLabel() {
   const isDark = root.getAttribute("data-theme") === "dark";
-  themeBtn.textContent = isDark ? "Tema: Escuro" : "Tema: Claro";
+  themeBtn.textContent = isDark ? t("theme_dark") : t("theme_light");
 }
 syncThemeLabel();
+
+const ASSET_LABELS = {
+  en: {
+    press_01: "Stamping Press 01",
+    cnc_01: "CNC Center 01",
+    conveyor_01: "Conveyor + Scanner 01",
+    robot_01: "6-Axis Robot Arm 01",
+  },
+  "pt-BR": {
+    press_01: "Prensa Estampadeira 01",
+    cnc_01: "Centro CNC 01",
+    conveyor_01: "Esteira + Scanner 01",
+    robot_01: "Braço Robótico 6 Eixos 01",
+  },
+  es: {
+    press_01: "Prensa Estampadora 01",
+    cnc_01: "Centro CNC 01",
+    conveyor_01: "Cinta + Escáner 01",
+    robot_01: "Brazo Robótico 6 Ejes 01",
+  },
+  de: {
+    press_01: "Stanzpresse 01",
+    cnc_01: "CNC-Zentrum 01",
+    conveyor_01: "Förderband + Scanner 01",
+    robot_01: "6-Achs-Roboterarm 01",
+  },
+};
+
+function assetDisplayName(assetId, fallback) {
+  return (ASSET_LABELS[currentLang] && ASSET_LABELS[currentLang][assetId]) || fallback;
+}
+
+/* LANGUAGE SELECTOR (EN / PT-BR / ES / DE) */
+const langSelect = document.getElementById("langSelect");
+if (langSelect) {
+  langSelect.value = currentLang;
+  langSelect.addEventListener("change", () => {
+    setLang(langSelect.value);
+    syncThemeLabel();
+    updateFaultBadge();
+    if (cachedOrders.length) renderWorkOrders(cachedOrders);
+    if (cachedUnits.length) renderRecentUnits(cachedUnits);
+    if (!dashView.classList.contains("hidden")) loadDashboard();
+  });
+}
+applyI18n();
 
 themeBtn.addEventListener("click", () => {
   const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -216,6 +262,9 @@ function renderAssets(assets) {
 
     stateEl.textContent = a.packml_state;
     stateEl.className = `pill mono ${packmlPillClass(a.packml_state)}`;
+
+    const nameEl = card.querySelector(".asset-name");
+    if (nameEl) nameEl.textContent = assetDisplayName(a.asset_id, a.display_name);
   }
 }
 
@@ -248,19 +297,20 @@ document.querySelectorAll("[data-qty]").forEach((btn) => {
 
 const faultRange = document.getElementById("faultRange");
 const faultBadge = document.getElementById("faultBadge");
-faultRange.addEventListener("input", () => {
+function updateFaultBadge() {
   const pct = Math.round(Number(faultRange.value) * 100);
   if (pct === 0) {
-    faultBadge.textContent = "0% · NOMINAL";
+    faultBadge.textContent = `0% · ${t("nominal")}`;
     faultBadge.className = "pill mono pill-ok";
   } else if (pct <= 35) {
-    faultBadge.textContent = `${pct}% · MODERADO`;
+    faultBadge.textContent = `${pct}% · ${t("moderate")}`;
     faultBadge.className = "pill mono pill-warn";
   } else {
-    faultBadge.textContent = `${pct}% · CRÍTICO`;
+    faultBadge.textContent = `${pct}% · ${t("critical")}`;
     faultBadge.className = "pill mono pill-err";
   }
-});
+}
+faultRange.addEventListener("input", updateFaultBadge);
 
 /* WORK ORDERS FILTER & TABLE */
 document.querySelectorAll("#woFilterTabs .tab-btn").forEach((btn) => {
@@ -274,13 +324,14 @@ document.querySelectorAll("#woFilterTabs .tab-btn").forEach((btn) => {
 function renderWorkOrders(orders) {
   const tbody = document.getElementById("woTable");
   const filtered = orders.filter((w) => {
-    if (woFilter === "RUNNING") return w.status === "RUNNING" || w.status === "DISPATCHED";
+    if (woFilter === "QUEUED") return w.status === "QUEUED" || w.status === "CREATED";
+    if (woFilter === "RUNNING") return w.status === "RUNNING" || w.status === "DISPATCHED" || w.status === "HOLDING" || w.status === "HELD";
     if (woFilter === "COMPLETED") return w.status === "COMPLETED";
     return true;
   });
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:20px;">Nenhuma Ordem de Produção neste filtro.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center;padding:20px;">${t("no_orders")}</td></tr>`;
     return;
   }
 
@@ -290,7 +341,23 @@ function renderWorkOrders(orders) {
       ? "pill-ok"
       : (w.status === "RUNNING" || w.status === "DISPATCHED")
         ? "pill-run"
-        : w.status === "ABORTED" ? "pill-err" : "";
+        : (w.status === "QUEUED" || w.status === "SHORT_CLOSED" || w.status === "HOLDING" || w.status === "HELD")
+          ? "pill-warn"
+          : w.status === "ABORTED" ? "pill-err" : "";
+
+    const canDelete = (w.status === "QUEUED" || w.status === "CREATED") && (w.produced_qty || 0) === 0;
+    const canClose = ["DISPATCHED", "RUNNING", "HOLDING", "HELD"].includes(w.status);
+
+    let actionsHtml = `<span class="muted mono" style="font-size:11px;">—</span>`;
+    if (canDelete) {
+      actionsHtml = `<button type="button" class="cmd-btn danger" onclick="deleteWorkOrder('${w.work_order_id}')">${t("btn_delete")}</button>`;
+    } else if (canClose) {
+      actionsHtml = `<button type="button" class="cmd-btn danger" onclick="closeWorkOrder('${w.work_order_id}')">${t("btn_close")}</button>`;
+    }
+
+    const reasonHtml = w.close_reason
+      ? `<div class="muted" style="font-size:10.5px;margin-top:3px;" title="${w.close_reason}">${t("reason_prefix")}: ${w.close_reason}</div>`
+      : "";
 
     return `
       <tr>
@@ -311,12 +378,48 @@ function renderWorkOrders(orders) {
           </div>
         </td>
         <td class="mono">${Math.round((w.fault_rate || 0) * 100)}%</td>
-        <td><span class="pill mono ${statusPill}">${w.status}</span></td>
+        <td><span class="pill mono ${statusPill}">${w.status}</span>${reasonHtml}</td>
         <td>${w.created_by}</td>
+        <td>${actionsHtml}</td>
       </tr>
     `;
   }).join("");
 }
+
+async function deleteWorkOrder(woId) {
+  if (!confirm(`Excluir a ordem ${woId} da fila? (Permitido apenas com 0 peças produzidas)`)) return;
+  const res = await fetch(`/api/work-orders/${encodeURIComponent(woId)}`, { method: "DELETE" });
+  const data = await res.json();
+  if (res.ok) {
+    showToast(`Ordem ${woId} removida da fila.`, "ok");
+    await loadDashboard();
+  } else {
+    showToast(data.detail || "Não foi possível excluir a OP.", "err");
+  }
+}
+window.deleteWorkOrder = deleteWorkOrder;
+
+async function closeWorkOrder(woId) {
+  const reason = prompt(
+    `Encerrar ${woId} parcialmente (SHORT_CLOSED).\nInforme o motivo obrigatório (ex.: TROCA_PRIORIDADE, FALTA_MATERIAL, ERRO_OPERADOR):`,
+    "TROCA_DE_PRIORIDADE"
+  );
+  if (!reason) return;
+  const res = await fetch(`/api/work-orders/${encodeURIComponent(woId)}/close`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "SHORT_CLOSED", reason }),
+  });
+  const data = await res.json();
+  if (res.ok) {
+    const extra = data.promoted_next ? ` · Próxima iniciada: ${data.promoted_next}` : "";
+    showToast(`Ordem ${woId} encerrada (${reason})${extra}`, "ok");
+    await loadDashboard();
+  } else {
+    showToast(data.detail || "Falha ao encerrar OP.", "err");
+  }
+}
+window.closeWorkOrder = closeWorkOrder;
 
 /* RECENT SERIAL UNITS DROPDOWN SELECTOR */
 function renderRecentUnits(units) {
@@ -331,13 +434,13 @@ function renderRecentUnits(units) {
   });
 
   if (!filtered.length) {
-    select.innerHTML = `<option value="">${cachedUnits.length ? "Nenhuma peça com esse status" : "Aguardando conclusão de peças..."}</option>`;
+    select.innerHTML = `<option value="">${cachedUnits.length ? t("no_part_filter") : t("waiting_parts")}</option>`;
     return;
   }
 
   const currentVal = select.value;
   select.innerHTML =
-    `<option value="">— Selecione uma peça recente (${filtered.length}) —</option>` +
+    `<option value="">— ${t("select_recent")} (${filtered.length}) —</option>` +
     filtered
       .map((u) => {
         const modeTag = u.vision_mode === "REAL_OPENCV" ? "CV" : "SYN";
@@ -371,13 +474,13 @@ async function loadDashboard() {
   const d = await res.json();
 
   mqttDot.classList.toggle("online", !!d.mqtt_connected);
-  mqttText.textContent = d.mqtt_connected ? "UNS BROKER · 1884 · ONLINE" : "UNS BROKER · DESCONECTADO";
+  mqttText.textContent = d.mqtt_connected ? t("mqtt_online") : t("mqtt_offline");
 
   const o = d.oee;
   document.getElementById("kpiOeeVal").textContent = `${o.oee}%`;
   document.getElementById("kpiAvailVal").textContent = `${o.availability}%`;
   const onlineAssets = d.assets.filter((a) => a.is_online).length;
-  document.getElementById("kpiAvailSub").textContent = `${onlineAssets}/${d.assets.length} ativos online`;
+  document.getElementById("kpiAvailSub").textContent = `${onlineAssets}/${d.assets.length} ${t("online_of")}`;
   document.getElementById("kpiPerfVal").textContent = `${o.performance}%`;
   document.getElementById("kpiQualVal").textContent = `${o.quality}%`;
   document.getElementById("kpiQualSub").textContent = `${o.ok} OK · ${o.nok} NOK (${o.produced} total)`;
@@ -424,7 +527,10 @@ document.getElementById("woForm").addEventListener("submit", async (e) => {
     });
     const data = await res.json();
     if (res.ok) {
-      showToast(`Ordem ${data.work_order_id} despachada via Sparkplug B!`, "ok");
+      const msg = data.status === "QUEUED"
+        ? `Ordem ${data.work_order_id} adicionada à FILA (aguardando ${data.queued_behind}).`
+        : `Ordem ${data.work_order_id} despachada via Sparkplug B!`;
+      showToast(msg, "ok");
       await loadDashboard();
     } else {
       showToast(data.detail || "Erro ao criar Ordem de Produção.", "err");
@@ -464,23 +570,23 @@ async function inspectSerial(sn) {
   const passportHtml = u ? `
     <div class="passport-grid">
       <div class="passport-item">
-        <span>NÚMERO DE SÉRIE</span>
+        <span>${t("pass_sn")}</span>
         <strong class="mono">${u.serial_number}</strong>
       </div>
       <div class="passport-item">
-        <span>ORDEM DE PRODUÇÃO</span>
+        <span>${t("pass_wo")}</span>
         <strong class="mono">${u.work_order_id}</strong>
       </div>
       <div class="passport-item">
-        <span>LAUDO FINAL</span>
+        <span>${t("pass_verdict")}</span>
         <span class="pill mono ${isOk ? "pill-ok" : "pill-err"}">${u.final_status}${u.defect_code ? ` · ${u.defect_code}` : ""}</span>
       </div>
       <div class="passport-item">
-        <span>MODO DE VISÃO</span>
+        <span>${t("pass_vision")}</span>
         <span class="pill mono ${u.vision_mode === "REAL_OPENCV" ? "pill-run" : ""}">${u.vision_mode}</span>
       </div>
       <div class="passport-item">
-        <span>CONCLUÍDA EM</span>
+        <span>${t("pass_done")}</span>
         <strong class="mono" style="font-size:11.5px;">${new Date(u.completed_at).toLocaleTimeString("pt-BR", { hour12: false })}</strong>
       </div>
     </div>
@@ -523,7 +629,7 @@ document.getElementById("genForm").addEventListener("submit", (e) => {
 document.getElementById("toggleRawJsonBtn").addEventListener("click", (e) => {
   rawJsonVisible = !rawJsonVisible;
   document.getElementById("genResult").classList.toggle("hidden", !rawJsonVisible);
-  e.target.textContent = rawJsonVisible ? "Ocultar JSON Bruto" : "Ver JSON Bruto";
+  e.target.textContent = rawJsonVisible ? t("btn_hide_json") : t("btn_raw_json");
 });
 
 checkAuth();

@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { CaptureInspectionOutput } from "../scene/ScannerCapture";
 import { KinematicFrame } from "../wsClient";
 
@@ -42,38 +43,38 @@ export class ProcessHud {
     this.element.innerHTML = `
       <div class="hud-header">
         <div>
-          <span class="eyebrow">TELEMETRIA OT · 20 HZ</span>
+          <span class="eyebrow">${t("hud_eyebrow")}</span>
           <div class="hud-title-row">
-            <strong id="hudProc">PROCESSO</strong>
+            <strong id="hudProc">PROCESS</strong>
             <span class="pill mono" id="hudPackMl">IDLE</span>
           </div>
         </div>
-        <button type="button" class="hud-collapse-btn" id="hudCollapseBtn" title="Recolher / Expandir HUD">−</button>
+        <button type="button" class="hud-collapse-btn" id="hudCollapseBtn" title="Toggle HUD">−</button>
       </div>
 
       <div class="hud-body" id="hudBody">
         <div class="hud-grid-2">
           <div class="hud-stat">
-            <span>ORDEM ATIVA</span>
+            <span>${t("hud_wo")}</span>
             <strong class="mono" id="hudWo">—</strong>
           </div>
           <div class="hud-stat">
-            <span>LOTE</span>
+            <span>${t("hud_lot")}</span>
             <strong class="mono" id="hudLot">0 / 0</strong>
           </div>
           <div class="hud-stat">
-            <span>NÚMERO DE SÉRIE</span>
+            <span>${t("hud_sn")}</span>
             <strong class="mono" id="hudSn" style="font-size:11px;">—</strong>
           </div>
           <div class="hud-stat">
-            <span>MALHA 3D</span>
+            <span>${t("hud_part")}</span>
             <strong class="mono" id="hudPart">RAW</strong>
           </div>
         </div>
 
         <div class="hud-section">
           <div class="hud-sec-title">
-            <span>CINEMÁTICA DO ROBÔ (6 EIXOS)</span>
+            <span>${t("hud_kin")}</span>
             <span class="mono" id="hudStepLabel">IDLE · 0%</span>
           </div>
           <div class="joints-strip mono" id="hudJoints">
@@ -83,32 +84,32 @@ export class ProcessHud {
 
         <div class="hud-section">
           <div class="hud-sec-title">
-            <span>VARIÁVEIS FÍSICAS DO PROCESSO</span>
+            <span>${t("hud_vars")}</span>
           </div>
           <div id="hudMetrics" class="metrics-stack">
-            <div class="muted" style="font-size:12px;">Aguardando stream do Motor C#...</div>
+            <div class="muted" style="font-size:12px;">${t("waiting_stream")}</div>
           </div>
         </div>
 
         <div class="hud-section">
           <div class="hud-sec-title">
-            <span>INSPEÇÃO ÓPTICA · CAM 4 (320×240)</span>
+            <span>${t("hud_vision")}</span>
             <span class="pill mono" id="hudVisionMode">STANDBY</span>
           </div>
           <div class="vision-box">
             <div class="vision-thumb" id="hudVisionThumb">
-              <span class="muted mono" style="font-size:10px;">SEM CAPTURA</span>
+              <span class="muted mono" style="font-size:10px;">${t("no_capture")}</span>
             </div>
             <div class="vision-meta">
-              <div class="mono" id="hudVisionVerdict" style="font-weight:700;">Aguardando SCAN</div>
-              <div class="muted mono" id="hudVisionDetail" style="font-size:11px;">WebGLRenderTarget pronto</div>
+              <div class="mono" id="hudVisionVerdict" style="font-weight:700;">${t("waiting_scan")}</div>
+              <div class="muted mono" id="hudVisionDetail" style="font-size:11px;">WebGLRenderTarget 320×240</div>
               <div class="muted mono" id="hudVisionSn" style="font-size:10.5px;">—</div>
             </div>
           </div>
         </div>
 
         <div class="hud-section">
-          <div class="hud-sec-title"><span>LOG DE SENSORES &amp; TRANSIÇÕES</span></div>
+          <div class="hud-sec-title"><span>${t("hud_log")}</span></div>
           <div class="sensor-log mono" id="hudLog"></div>
         </div>
       </div>

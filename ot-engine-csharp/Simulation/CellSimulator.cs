@@ -48,21 +48,33 @@ public sealed class CellSimulator
 
         lock (ch.Sync)
         {
-            ch.ActiveOrder = cmd;
-            ch.ProducedQty = 0;
-            ch.OkQty = 0;
-            ch.NokQty = 0;
-            ch.CurrentSerial = null;
-            ch.Step = "IDLE";
-            ch.StepElapsed = 0;
-            ch.PartState = "RAW";
-            ch.CurrentDefectCode = null;
-            ch.PhysicalDefectFlag = false;
-            ch.TransitionTo(PackMlState.STARTING);
+            if (ch.ActiveOrder != null && ch.State != PackMlState.IDLE)
+            {
+                ch.OrderQueue.Enqueue(cmd);
+                _logger.LogInformation("OP {WorkOrderId} enfileirada em {ProcessType} (posição {Pos})",
+                    cmd.WorkOrderId, key, ch.OrderQueue.Count);
+                return;
+            }
+            StartWorkOrderLocked(ch, cmd);
         }
 
         _logger.LogInformation("OP {WorkOrderId} despachada para {ProcessType} ({Qty} pcs, fault_rate={FaultRate})",
             cmd.WorkOrderId, key, cmd.TargetQty, cmd.FaultRate);
+    }
+
+    private static void StartWorkOrderLocked(ProcessChannel ch, WorkOrderCommand cmd)
+    {
+        ch.ActiveOrder = cmd;
+        ch.ProducedQty = 0;
+        ch.OkQty = 0;
+        ch.NokQty = 0;
+        ch.CurrentSerial = null;
+        ch.Step = "IDLE";
+        ch.StepElapsed = 0;
+        ch.PartState = "RAW";
+        ch.CurrentDefectCode = null;
+        ch.PhysicalDefectFlag = false;
+        ch.TransitionTo(PackMlState.STARTING);
     }
 
     public void HandlePackMlCommand(string deviceId, string command)
@@ -189,6 +201,10 @@ public sealed class CellSimulator
                         ch.Step = "IDLE";
                         ch.TransitionTo(PackMlState.IDLE);
                         ch.ActiveOrder = null;
+                        if (ch.OrderQueue.Count > 0)
+                        {
+                            StartWorkOrderLocked(ch, ch.OrderQueue.Dequeue());
+                        }
                     }
                     break;
             }
@@ -222,7 +238,7 @@ public sealed class CellSimulator
         ch.CurrentSerial = $"SN-{dateTag}-{ch.Profile.ProcessType[..3]}-{ch.UnitSeq:D4}";
         ch.Step = "LOAD";
         ch.StepElapsed = 0;
-        ch.CurrentStepDuration = SampleStepDuration("LOAD", 1.0);
+        ch.CurrentStepDuration = SampleStepDuration("LOAD", 2.8);
         ch.PartState = "RAW";
         ch.CurrentDefectCode = null;
         ch.PhysicalDefectFlag = _rng.NextDouble() < (ch.ActiveOrder?.FaultRate ?? 0.0);
@@ -339,7 +355,7 @@ public sealed class CellSimulator
                     timestamp = DateTimeOffset.UtcNow.ToString("O")
                 }));
 
-                ch.CurrentStepDuration = SampleStepDuration("UNLOAD", 1.0);
+                ch.CurrentStepDuration = SampleStepDuration("UNLOAD", 2.6);
                 if (!TryTriggerMicroStop(ch, ch.Profile.PrimaryAssetId, "UNLOAD"))
                 {
                     ch.Step = "UNLOAD";
@@ -435,18 +451,24 @@ public sealed class CellSimulator
     {
         var duration = ch.Step switch
         {
-            "LOAD" => 1.0,
+            "LOAD" => 2.8,
             "PROCESS" => ch.Profile.ContactDurationSeconds,
-            "UNLOAD" => 1.0,
-            "SCAN" => 2.2,
+            "UNLOAD" => 2.6,
+            "SCAN" => 2.9,
             _ => 1.0
         };
         var p = Math.Clamp(ch.StepElapsed / duration, 0.0, 1.0);
         var joints = ch.Step switch
         {
-            "LOAD" => new[] { -0.9 + p * 0.9, 0.3 + p * 0.25, -0.4 - p * 0.2, 0, 0.2, 0 },
-            "UNLOAD" => new[] { p * 1.1, 0.55 - p * 0.25, -0.6 + p * 0.2, 0, 0.15, 0 },
-            _ => new[] { 0.0, 0.2, -0.3, 0, 0.1, 0 }
+            "LOAD" => p < 0.30
+                ? new[] { -1.57, 0.55, -0.25, -0.20, 0.22, 0.0 }
+                : p < 0.80
+                    ? new[] { 3.07, 0.70, -0.32, 0.0, -0.24, 0.0 }
+                    : new[] { 3.00, 0.32, -0.45, 0.0, 0.48, 0.0 },
+            "UNLOAD" => p < 0.55
+                ? new[] { 3.07, 0.70, -0.32, 0.0, -0.24, 0.0 }
+                : new[] { 1.74, 0.52, -0.22, -0.25, 0.22, 0.20 },
+            _ => new[] { 3.00, 0.32, -0.45, 0.0, 0.48, 0.0 }
         };
 
         var metrics = ch.Profile.SampleMetrics(
@@ -482,6 +504,7 @@ public sealed class CellSimulator
         public IProcessProfile Profile { get; } = profile;
         public PackMlState State { get; private set; } = PackMlState.IDLE;
         public WorkOrderCommand? ActiveOrder { get; set; }
+        public Queue<WorkOrderCommand> OrderQueue { get; } = new();
         public string Step { get; set; } = "IDLE";
         public double StepElapsed { get; set; }
         public double CurrentStepDuration { get; set; } = 1.0;

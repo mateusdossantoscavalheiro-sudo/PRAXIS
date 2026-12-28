@@ -63,6 +63,7 @@ def init_db() -> None:
                 nok_qty INTEGER NOT NULL DEFAULT 0,
                 fault_rate REAL NOT NULL DEFAULT 0.0,
                 status TEXT NOT NULL DEFAULT 'CREATED',
+                close_reason TEXT,
                 created_by TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 finished_at TEXT,
@@ -142,5 +143,11 @@ def init_db() -> None:
             recipes_seed,
         )
         conn.commit()
+
+        # Migração segura para bancos existentes criados antes da coluna close_reason
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(work_orders)").fetchall()]
+        if "close_reason" not in cols:
+            conn.execute("ALTER TABLE work_orders ADD COLUMN close_reason TEXT")
+            conn.commit()
     finally:
         conn.close()

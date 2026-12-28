@@ -22,6 +22,10 @@ export interface RobotRig {
 export interface MachineRig {
   root: THREE.Group;
   toolHead: THREE.Object3D;
+  slidingDoor?: THREE.Object3D;
+  doorClosedX?: number;
+  doorOpenX?: number;
+  rotatingChuck?: THREE.Object3D;
 }
 
 const loader = new GLTFLoader();

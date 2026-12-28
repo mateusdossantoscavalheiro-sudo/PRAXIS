@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RobotRig } from "../AssetFactory";
+import { optimizeStaticGroup } from "./GeometryOptimizer";
 
 function createChamferedBox(w: number, h: number, d: number, bevel = 0.01): THREE.ExtrudeGeometry {
   const hw = Math.max(0.002, w / 2 - bevel);
@@ -14,7 +15,7 @@ function createChamferedBox(w: number, h: number, d: number, bevel = 0.01): THRE
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: Math.max(0.002, d - bevel * 2),
     bevelEnabled: true,
-    bevelSegments: 2,
+    bevelSegments: 1,
     steps: 1,
     bevelSize: bevel,
     bevelThickness: bevel,
@@ -569,15 +570,15 @@ export function buildDetailedRobotArm(): RobotRig {
   const povCamRig = new THREE.Group();
   povCamRig.name = "robot_lateral_pov_camera";
 
-  // Braço suporte fresado em alumínio aeroespacial (Outrigger Bracket)
-  const bracketHoriz = new THREE.Mesh(createChamferedBox(0.18, 0.032, 0.045, 0.004), matMachinedAlum);
-  bracketHoriz.position.set(-0.18, 0.14, 0.16);
-  const bracketRiser = new THREE.Mesh(createChamferedBox(0.034, 0.095, 0.045, 0.004), matMachinedAlum);
-  bracketRiser.position.set(-0.26, 0.175, 0.16);
+  // Braço suporte fresado em alumínio aeroespacial (Outrigger Bracket mais afastado p/ visão limpa da garra!)
+  const bracketHoriz = new THREE.Mesh(createChamferedBox(0.24, 0.032, 0.045, 0.004), matMachinedAlum);
+  bracketHoriz.position.set(-0.22, 0.16, 0.14);
+  const bracketRiser = new THREE.Mesh(createChamferedBox(0.034, 0.135, 0.045, 0.004), matMachinedAlum);
+  bracketRiser.position.set(-0.34, 0.22, 0.14);
   povCamRig.add(bracketHoriz, bracketRiser);
 
-  // Corpo físico da câmera Machine Vision IP67 (orientada para a garra)
-  const camPos = new THREE.Vector3(-0.26, 0.21, 0.20);
+  // Corpo físico da câmera Machine Vision IP67 (orientada para a garra com amplo campo visual)
+  const camPos = new THREE.Vector3(-0.34, 0.285, 0.18);
   const camFocus = new THREE.Vector3(0.0, -0.02, 1.32); // Centro de ação da garra!
   const dxCam = camFocus.x - camPos.x; // +0.26
   const dyCam = camFocus.y - camPos.y; // -0.23
@@ -609,8 +610,8 @@ export function buildDetailedRobotArm(): RobotRig {
 
   // Cabo blindado PoE saindo da câmera para a carcaça do braço
   const camCable = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.26, 0.21, 0.13),
-    new THREE.Vector3(-0.22, 0.16, 0.05),
+    new THREE.Vector3(-0.34, 0.28, 0.11),
+    new THREE.Vector3(-0.26, 0.20, 0.04),
     new THREE.Vector3(-0.12, 0.12, 0.02),
   ]);
   povCamRig.add(new THREE.Mesh(new THREE.TubeGeometry(camCable, 14, 0.006, 8, false), matDressHose));
@@ -794,6 +795,17 @@ export function buildDetailedRobotArm(): RobotRig {
   j6.add(gripperLeftJaw, gripperRightJaw);
 
   j5.add(j6);
+
+  // Funde malhas estáticas individualmente DENTRO de cada elo rígido sem fundir as juntas J1..J6 nem as garras!
+  optimizeStaticGroup(baseFixed);
+  optimizeStaticGroup(gripperLeftJaw);
+  optimizeStaticGroup(gripperRightJaw);
+  optimizeStaticGroup(j6, new Set(["gripper_left_jaw", "gripper_right_jaw"]));
+  optimizeStaticGroup(j5, new Set(["robot_axis6_j6"]));
+  optimizeStaticGroup(j4, new Set(["robot_axis5_j5"]));
+  optimizeStaticGroup(j3, new Set(["robot_axis4_j4", "robot_pov_camera_mount"]));
+  optimizeStaticGroup(j2, new Set(["robot_axis3_j3"]));
+  optimizeStaticGroup(j1, new Set(["robot_axis2_j2"]));
 
   return {
     root,

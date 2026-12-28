@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { optimizeStaticGroup } from "./GeometryOptimizer";
 
 /**
  * Gera textura procedural de correia transportadora industrial (PVC/PU antracite
@@ -289,7 +290,7 @@ function createChamferedBox(w: number, h: number, d: number, bevel = 0.008): THR
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: d - bevel * 2,
     bevelEnabled: true,
-    bevelSegments: 2,
+    bevelSegments: 1,
     steps: 1,
     bevelSize: bevel,
     bevelThickness: bevel,
@@ -1145,6 +1146,16 @@ export function buildDetailedConveyor(): THREE.Group {
   decalsGroup.add(flowBack);
 
   root.add(decalsGroup);
+
+  // Funde malhas estáticas mantendo cintas, roletes, polias e adesivos separados!
+  optimizeStaticGroup(frameGroup);
+  optimizeStaticGroup(standsGroup);
+  optimizeStaticGroup(driveGroup, new Set(["motor_drive_pulley", "head_driven_pulley"]));
+  optimizeStaticGroup(controlsGroup);
+  optimizeStaticGroup(scannerGroup);
+
+  root.userData.beltTexture = beltTextures.map;
+  root.userData.rollers = [headRoller, tailRoller, drivePulley, drivenPulley];
 
   return root;
 }

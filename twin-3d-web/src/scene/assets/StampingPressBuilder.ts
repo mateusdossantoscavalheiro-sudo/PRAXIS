@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { MachineRig } from "../AssetFactory";
+import { optimizeStaticGroup } from "./GeometryOptimizer";
 
 function createChamferedBox(w: number, h: number, d: number, bevel = 0.01): THREE.ExtrudeGeometry {
   const hw = Math.max(0.002, w / 2 - bevel);
@@ -14,7 +15,7 @@ function createChamferedBox(w: number, h: number, d: number, bevel = 0.01): THRE
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: Math.max(0.002, d - bevel * 2),
     bevelEnabled: true,
-    bevelSegments: 2,
+    bevelSegments: 1,
     steps: 1,
     bevelSize: bevel,
     bevelThickness: bevel,
@@ -631,5 +632,18 @@ export function buildDetailedStampingPress(): MachineRig {
 
   root.add(decals);
 
-  return { root, toolHead };
+  optimizeStaticGroup(hframe);
+  optimizeStaticGroup(dieGroup);
+  optimizeStaticGroup(toolHead);
+  optimizeStaticGroup(slidingDoor);
+  optimizeStaticGroup(hpu);
+  optimizeStaticGroup(safety);
+
+  return {
+    root,
+    toolHead,
+    slidingDoor,
+    doorClosedX: -0.10,
+    doorOpenX: 0.86,
+  };
 }

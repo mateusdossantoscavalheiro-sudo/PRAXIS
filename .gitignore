@@ -22,6 +22,7 @@ twin-3d-web/node_modules/
 twin-3d-web/dist/
 
 # OS / IDE
-.vscode/
+.vscode/*
+!.vscode/tasks.json
 .DS_Store
 Thumbs.db
