@@ -1,0 +1,27 @@
+# Environment & secrets
+.env
+mosquitto/config/passwd
+mosquitto/data/
+mosquitto/log/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.db
+*.db-wal
+*.db-shm
+
+# .NET / C#
+ot-engine-csharp/bin/
+ot-engine-csharp/obj/
+
+# Node / Vite
+twin-3d-web/node_modules/
+twin-3d-web/dist/
+
+# OS / IDE
+.vscode/
+.DS_Store
+Thumbs.db

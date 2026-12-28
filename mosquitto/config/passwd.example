@@ -1,0 +1,7 @@
+# Exemplo de arquivo passwd do Mosquitto (NÃO usar senhas reais aqui)
+# Gere o arquivo real 'mosquitto/config/passwd' executando:
+#   .\mosquitto\setup_passwd.ps1
+#
+# Usuários esperados:
+#   praxis_mes:<hash_gerado_pelo_mosquitto_passwd>
+#   praxis_ot_engine:<hash_gerado_pelo_mosquitto_passwd>

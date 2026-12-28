@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PRAXIS — MES Execution Core · Viraldi Estamparia</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="ambient-grid"></div>
+  <div class="ambient-glow"></div>
+
+  <!-- TOP COMMAND BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">
+          PRAXIS
+          <span class="brand-tag">MES LEVEL 3</span>
+        </div>
+        <div class="brand-sub">Viraldi Estamparia · Célula <code>praxis_cell_01</code></div>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <div class="telemetry-pill" id="mqttPill">
+        <span class="dot" id="mqttDot"></span>
+        <span id="mqttText">UNS BROKER · CONECTANDO</span>
+      </div>
+      <div class="telemetry-pill mono" id="plantClock">--:--:--</div>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="themeToggle" class="btn btn-ghost" type="button" title="Alternar Dark / Light Mode">
+        Tema: Escuro
+      </button>
+      <div id="userBadge" class="user-badge hidden">
+        <span class="user-avatar" id="userAvatar">OP</span>
+        <span id="userLabel"></span>
+      </div>
+      <button id="logoutBtn" class="btn btn-outline hidden" type="button">Encerrar Sessão</button>
+    </div>
+  </header>
+
+  <!-- LOGIN TERMINAL VIEW -->
+  <main id="loginView" class="auth-stage">
+    <section class="auth-shell">
+      <div class="auth-info">
+        <span class="eyebrow">ISA-95 NÍVEL 3 · IEC 62443 ZONA 3</span>
+        <h2>Controle de Execução de Manufatura &amp; Genealogia</h2>
+        <p class="muted">
+          Despacho de Ordens de Produção via Sparkplug B, supervisão de estados PackML,
+          cálculo de OEE em tempo real e rastreabilidade unitária auditável por Número de Série.
+        </p>
+
+        <div class="spec-list">
+          <div class="spec-item">
+            <span class="spec-k">BROKER UNS</span>
+            <strong class="mono">spBv1.0 / viraldi_estamparia (:1884)</strong>
+          </div>
+          <div class="spec-item">
+            <span class="spec-k">PERSISTÊNCIA</span>
+            <strong class="mono">SQLite 3 · Journal Mode WAL</strong>
+          </div>
+          <div class="spec-item">
+            <span class="spec-k">PROVISIONAMENTO</span>
+            <strong class="mono">Bloqueado Externamente (/local-admin)</strong>
+          </div>
+        </div>
+      </div>
+
+      <form id="loginForm" class="auth-panel">
+        <div class="auth-panel-header">
+          <span class="eyebrow">AUTENTICAÇÃO DE OPERADOR</span>
+          <h1>Acesso ao Painel MES</h1>
+          <p class="muted">Sessão criptografada via cookie <code>HttpOnly</code>. Primeiro acesso local em <a href="/local-admin" class="inline-link">/local-admin</a>.</p>
+        </div>
+
+        <div class="form-stack">
+          <div class="field">
+            <label for="loginUser">Identificador</label>
+            <input id="loginUser" name="username" placeholder="Digite seu usuário" required autocomplete="username" />
+          </div>
+
+          <div class="field">
+            <label for="loginPass">Senha</label>
+            <div class="input-action-wrap">
+              <input id="loginPass" name="password" type="password" placeholder="••••••••" required autocomplete="current-password" />
+              <button type="button" id="togglePassBtn" class="input-action-btn" tabindex="-1">Mostrar</button>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn">
+            <span>Iniciar Sessão Operacional</span>
+          </button>
+          <div id="loginError" class="status-banner err hidden"></div>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <!-- MAIN MES COCKPIT VIEW -->
+  <main id="dashView" class="cockpit hidden">
+    <!-- ROW 1: OEE RADIAL GAUGES -->
+    <section class="kpi-grid" id="oeeCards">
+      <article class="card kpi-card" data-kpi="oee">
+        <div class="kpi-info">
+          <span class="eyebrow">EFICIÊNCIA GLOBAL</span>
+          <div class="kpi-value mono" id="kpiOeeVal">0.0%</div>
+          <div class="kpi-sub muted" id="kpiOeeSub">Disp × Perf × Qual</div>
+        </div>
+        <div class="gauge-wrap">
+          <svg class="radial-gauge" viewBox="0 0 80 80">
+            <circle class="gauge-track" cx="40" cy="40" r="32"></circle>
+            <circle class="gauge-fill accent" id="gaugeOee" cx="40" cy="40" r="32"></circle>
+          </svg>
+          <span class="gauge-tag mono">OEE</span>
+        </div>
+      </article>
+
+      <article class="card kpi-card" data-kpi="availability">
+        <div class="kpi-info">
+          <span class="eyebrow">DISPONIBILIDADE</span>
+          <div class="kpi-value mono" id="kpiAvailVal">0.0%</div>
+          <div class="kpi-sub muted" id="kpiAvailSub">0/4 ativos online</div>
+        </div>
+        <div class="gauge-wrap">
+          <svg class="radial-gauge" viewBox="0 0 80 80">
+            <circle class="gauge-track" cx="40" cy="40" r="32"></circle>
+            <circle class="gauge-fill ok" id="gaugeAvail" cx="40" cy="40" r="32"></circle>
+          </svg>
+          <span class="gauge-tag mono">AVL</span>
+        </div>
+      </article>
+
+      <article class="card kpi-card" data-kpi="performance">
+        <div class="kpi-info">
+          <span class="eyebrow">PERFORMANCE</span>
+          <div class="kpi-value mono" id="kpiPerfVal">0.0%</div>
+          <div class="kpi-sub muted" id="kpiPerfSub">Cadência nominal</div>
+        </div>
+        <div class="gauge-wrap">
+          <svg class="radial-gauge" viewBox="0 0 80 80">
+            <circle class="gauge-track" cx="40" cy="40" r="32"></circle>
+            <circle class="gauge-fill cyan" id="gaugePerf" cx="40" cy="40" r="32"></circle>
+          </svg>
+          <span class="gauge-tag mono">PRF</span>
+        </div>
+      </article>
+
+      <article class="card kpi-card" data-kpi="quality">
+        <div class="kpi-info">
+          <span class="eyebrow">QUALIDADE DE VISÃO</span>
+          <div class="kpi-value mono" id="kpiQualVal">100.0%</div>
+          <div class="kpi-sub muted" id="kpiQualSub">0 OK · 0 NOK</div>
+        </div>
+        <div class="gauge-wrap">
+          <svg class="radial-gauge" viewBox="0 0 80 80">
+            <circle class="gauge-track" cx="40" cy="40" r="32"></circle>
+            <circle class="gauge-fill warn-adapt" id="gaugeQual" cx="40" cy="40" r="32"></circle>
+          </svg>
+          <span class="gauge-tag mono">QLT</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- ROW 2: CELL ASSETS & WORK ORDER DISPATCH CONSOLE -->
+    <section class="main-split">
+      <article class="card panel-card">
+        <div class="card-header">
+          <div>
+            <span class="eyebrow">SUPERVISÃO PACKML (ISA-TR88.00.02)</span>
+            <h2>Ativos da Célula Industrial</h2>
+          </div>
+          <span class="pill mono" id="assetsSummaryPill">0 / 4 ONLINE</span>
+        </div>
+        <div id="assetsList" class="assets-grid"></div>
+      </article>
+
+      <article class="card panel-card">
+        <div class="card-header">
+          <div>
+            <span class="eyebrow">DESPACHO SPARKPLUG B · DCMD</span>
+            <h2>Nova Ordem de Produção</h2>
+          </div>
+          <span class="pill mono">QOS 1</span>
+        </div>
+
+        <form id="woForm" class="form-stack">
+          <div class="field">
+            <label for="recipeSelect">Receita de Manufatura</label>
+            <select name="recipe_id" id="recipeSelect"></select>
+          </div>
+
+          <div id="recipeParamsPreview" class="recipe-preview"></div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="targetQtyInput">Tamanho do Lote (Peças)</label>
+              <div class="preset-chips">
+                <button type="button" class="chip-btn" data-qty="5">5</button>
+                <button type="button" class="chip-btn" data-qty="10">10</button>
+                <button type="button" class="chip-btn" data-qty="25">25</button>
+                <button type="button" class="chip-btn" data-qty="50">50</button>
+              </div>
+            </div>
+            <input id="targetQtyInput" name="target_qty" type="number" min="1" max="500" value="5" class="mono" required />
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="faultRange">Injeção de Falha Simulada</label>
+              <span id="faultBadge" class="pill mono">0% · NOMINAL</span>
+            </div>
+            <input id="faultRange" name="fault_rate" type="range" min="0" max="1" step="0.05" value="0" class="range-slider" />
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block" id="dispatchBtn">
+            <span>Despachar Ordem para Célula OT</span>
+          </button>
+        </form>
+      </article>
+    </section>
+
+    <!-- ROW 3: WORK ORDERS TABLE -->
+    <section class="card panel-card">
+      <div class="card-header">
+        <div>
+          <span class="eyebrow">EXECUÇÃO DE LOTES</span>
+          <h2>Fila e Histórico de Ordens de Produção</h2>
+        </div>
+        <div class="filter-tabs" id="woFilterTabs">
+          <button type="button" class="tab-btn active" data-filter="ALL">Todas</button>
+          <button type="button" class="tab-btn" data-filter="RUNNING">Em Execução</button>
+          <button type="button" class="tab-btn" data-filter="COMPLETED">Concluídas</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Ordem</th>
+              <th>Receita</th>
+              <th>Progresso do Lote</th>
+              <th>Inspeção (OK / NOK)</th>
+              <th>Falha Injetada</th>
+              <th>Status</th>
+              <th>Operador</th>
+            </tr>
+          </thead>
+          <tbody id="woTable"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ROW 4: SERIAL STREAM & VISUAL GENEALOGY TIMELINE -->
+    <section class="card panel-card" id="genealogySection">
+      <div class="card-header">
+        <div>
+          <span class="eyebrow">RASTREABILIDADE UNITÁRIA &amp; LAUDO DE VISÃO</span>
+          <h2>Inspetor de Genealogia por Número de Série (SN)</h2>
+        </div>
+        <button type="button" id="toggleRawJsonBtn" class="btn btn-ghost btn-sm hidden">Ver JSON Bruto</button>
+      </div>
+
+      <div class="recent-sn-bar">
+        <span class="recent-sn-label mono">SELECIONAR PEÇA:</span>
+        <div class="sn-filter-group" id="snStatusFilters">
+          <button type="button" class="chip-btn active" data-snfilter="ALL">Todas</button>
+          <button type="button" class="chip-btn" data-snfilter="OK">OK</button>
+          <button type="button" class="chip-btn" data-snfilter="NOK">NOK</button>
+        </div>
+        <select id="recentUnitsSelect" class="mono sn-select">
+          <option value="">Aguardando conclusão de peças...</option>
+        </select>
+      </div>
+
+      <form id="genForm" class="search-bar">
+        <input id="genInput" class="mono" placeholder="Digite ou clique em um Número de Série (ex.: SN-20261227-FUR-0001)" required />
+        <button type="submit" class="btn btn-primary">Rastrear Peça</button>
+      </form>
+
+      <div id="genVisual" class="genealogy-stage">
+        <div class="empty-state">
+          Selecione uma peça recente acima ou pesquise um <code>serial_number</code> para auditar todas as etapas de processo, ativos utilizados, tempos de ciclo e modo de visão computacional.
+        </div>
+      </div>
+
+      <pre id="genResult" class="code-box mono hidden"></pre>
+    </section>
+  </main>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,388 @@
+import json
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+# Carrega .env da raiz do repositório
+load_dotenv(Path(__file__).parent.parent / ".env")
+
+from auth import (
+    SESSION_COOKIE_NAME,
+    create_session_token,
+    hash_password,
+    read_session,
+    require_local_only,
+    require_session,
+    verify_password,
+)
+from database import get_conn, init_db, utc_now
+from mqtt_bridge import MqttBridge
+
+mqtt_bridge = MqttBridge()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    mqtt_bridge.start()
+    yield
+    mqtt_bridge.stop()
+
+
+app = FastAPI(title="PRAXIS MES Core", lifespan=lifespan)
+
+STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class RegisterRequest(BaseModel):
+    username: str
+    password: str
+    role: str = "operator"
+
+
+class CreateWorkOrderRequest(BaseModel):
+    recipe_id: str
+    target_qty: int
+    fault_rate: float = 0.0
+
+
+class PackMlCommandRequest(BaseModel):
+    command: str
+
+
+@app.get("/")
+def index():
+    return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "mqtt_connected": mqtt_bridge.connected}
+
+
+@app.get("/local-admin", dependencies=[Depends(require_local_only)])
+def local_admin_page():
+    html = """<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PRAXIS — Terminal de Provisionamento Local</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="auth-body">
+  <div class="ambient-grid"></div>
+  <div class="ambient-glow"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">PRAXIS <span class="brand-tag">LOCAL ADMIN</span></div>
+        <div class="brand-sub">Provisionamento de Credenciais · IEC 62443 Zona 3</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="pill pill-ok"><span class="pulse-dot"></span>LOOPBACK 127.0.0.1 VERIFICADO</span>
+      <button id="themeToggle" class="btn btn-ghost" type="button">Tema: Escuro</button>
+      <a href="/" class="btn btn-outline">Ir para Login →</a>
+    </div>
+  </header>
+
+  <main class="auth-stage">
+    <section class="auth-panel">
+      <div class="auth-panel-header">
+        <span class="eyebrow">ACESSO RESTRITO AO HOST FÍSICO</span>
+        <h1>Provisionar Operador / Admin</h1>
+        <p class="muted">Esta rota rejeita automaticamente conexões externas ou originadas via Cloudflare Tunnel (<code>CF-Connecting-IP</code> / <code>X-Forwarded-For</code>).</p>
+      </div>
+
+      <form id="f" class="form-stack">
+        <div class="field">
+          <label for="regUser">Identificador do Usuário</label>
+          <input id="regUser" name="username" placeholder="ex.: op_estamparia" required autocomplete="off" />
+        </div>
+
+        <div class="field">
+          <label for="regPass">Chave de Acesso (PBKDF2-SHA256)</label>
+          <input id="regPass" name="password" type="password" placeholder="••••••••••••" required />
+        </div>
+
+        <div class="field">
+          <label for="regRole">Nível de Permissão (ISA-95)</label>
+          <select id="regRole" name="role">
+            <option value="admin">admin — Supervisor de Planta / Engenharia</option>
+            <option value="operator">operator — Operador de Célula</option>
+          </select>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block" id="submitBtn">
+          <span>Registrar Credencial no SQLite WAL</span>
+        </button>
+      </form>
+
+      <div id="msg" class="status-banner hidden"></div>
+
+      <div class="auth-meta">
+        <div><span>HASH</span><strong>PBKDF2 · 120k iterações</strong></div>
+        <div><span>SESSÃO</span><strong>HttpOnly · SameSite=Lax</strong></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const root = document.documentElement;
+    const saved = localStorage.getItem('praxis_theme') || 'dark';
+    root.setAttribute('data-theme', saved);
+    const themeBtn = document.getElementById('themeToggle');
+    const syncLabel = () => {
+      themeBtn.textContent = root.getAttribute('data-theme') === 'dark' ? 'Tema: Escuro' : 'Tema: Claro';
+    };
+    syncLabel();
+    themeBtn.addEventListener('click', () => {
+      const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      localStorage.setItem('praxis_theme', next);
+      syncLabel();
+    });
+
+    document.getElementById('f').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('submitBtn');
+      const msg = document.getElementById('msg');
+      btn.disabled = true;
+      const fd = new FormData(e.target);
+      try {
+        const res = await fetch('/admin/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.fromEntries(fd.entries()))
+        });
+        const data = await res.json();
+        msg.className = 'status-banner ' + (res.ok ? 'ok' : 'err');
+        msg.textContent = res.ok
+          ? `Credencial '${data.username}' provisionada com sucesso. Você já pode autenticar no painel MES.`
+          : (data.detail || 'Falha ao registrar usuário.');
+        if (res.ok) e.target.reset();
+      } catch {
+        msg.className = 'status-banner err';
+        msg.textContent = 'Erro de comunicação com o servidor local.';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(html)
+
+
+@app.post("/admin/register", dependencies=[Depends(require_local_only)])
+def admin_register(req: RegisterRequest):
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+            (req.username.strip(), hash_password(req.password), req.role, utc_now()),
+        )
+        conn.commit()
+    except Exception:
+        raise HTTPException(status_code=409, detail="Usuário já existe.")
+    finally:
+        conn.close()
+    return {"created": True, "username": req.username}
+
+
+@app.post("/api/auth/login")
+def login(req: LoginRequest, response: Response):
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT username, password_hash, role FROM users WHERE username = ?",
+            (req.username.strip(),),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if not row or not verify_password(req.password, row["password_hash"]):
+        raise HTTPException(status_code=401, detail="Usuário ou senha inválidos.")
+
+    token = create_session_token(row["username"], row["role"])
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+    )
+    return {"username": row["username"], "role": row["role"]}
+
+
+@app.post("/api/auth/logout")
+def logout(response: Response):
+    response.delete_cookie(SESSION_COOKIE_NAME)
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def me(request: Request):
+    session = read_session(request)
+    if not session:
+        return {"authenticated": False}
+    return {"authenticated": True, **session}
+
+
+@app.get("/api/dashboard")
+def dashboard(session: dict = Depends(require_session)):
+    conn = get_conn()
+    try:
+        assets = [dict(r) for r in conn.execute("SELECT * FROM assets ORDER BY asset_id").fetchall()]
+        recipes = [dict(r) for r in conn.execute("SELECT * FROM recipes ORDER BY recipe_id").fetchall()]
+        orders = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM work_orders ORDER BY created_at DESC LIMIT 20").fetchall()
+        ]
+        recent_units = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM serial_units ORDER BY completed_at DESC LIMIT 18"
+            ).fetchall()
+        ]
+        totals = conn.execute(
+            "SELECT COALESCE(SUM(produced_qty),0) AS produced, COALESCE(SUM(ok_qty),0) AS ok, COALESCE(SUM(nok_qty),0) AS nok FROM work_orders"
+        ).fetchone()
+        # OEE real a partir de execution_events (micro-paradas e tempo de ciclo ideal vs real)
+        ev_rows = conn.execute(
+            "SELECT step_name, duration_ms FROM execution_events"
+        ).fetchall()
+        ideal_map = {
+            "LOAD": 1000,
+            "UNLOAD": 1000,
+            "PROCESS_FURACAO": 3000,
+            "PROCESS_USINAGEM": 3200,
+            "PROCESS_ESTAMPAGEM": 2400,
+        }
+        run_ms = 0
+        downtime_ms = 0
+        ideal_ms = 0
+        for ev in ev_rows:
+            step = ev["step_name"]
+            dur = max(0, int(ev["duration_ms"] or 0))
+            if step == "MICRO_STOP":
+                downtime_ms += dur
+            elif step in ideal_map:
+                run_ms += dur
+                ideal_ms += ideal_map[step]
+
+        online_count = sum(1 for a in assets if a["is_online"])
+        online_ratio = (online_count / len(assets)) if assets else 0.0
+        uptime_ratio = (run_ms / (run_ms + downtime_ms)) if (run_ms + downtime_ms) > 0 else 1.0
+        availability = online_ratio * uptime_ratio
+
+        produced = totals["produced"]
+        ok = totals["ok"]
+        quality = (ok / produced) if produced > 0 else 1.0
+        performance = min(1.0, ideal_ms / run_ms) if run_ms > 0 else 0.0
+        oee = availability * performance * quality
+        return {
+            "mqtt_connected": mqtt_bridge.connected,
+            "assets": assets,
+            "recipes": recipes,
+            "work_orders": orders,
+            "recent_units": recent_units,
+            "oee": {
+                "availability": round(availability * 100, 1),
+                "performance": round(performance * 100, 1),
+                "quality": round(quality * 100, 1),
+                "oee": round(oee * 100, 1),
+                "produced": produced,
+                "ok": ok,
+                "nok": totals["nok"],
+            },
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/work-orders")
+def create_work_order(req: CreateWorkOrderRequest, session: dict = Depends(require_session)):
+    if req.target_qty <= 0 or req.target_qty > 500:
+        raise HTTPException(status_code=400, detail="Quantidade deve estar entre 1 e 500.")
+    if not (0.0 <= req.fault_rate <= 1.0):
+        raise HTTPException(status_code=400, detail="fault_rate deve estar entre 0.0 e 1.0.")
+
+    conn = get_conn()
+    try:
+        recipe = conn.execute("SELECT * FROM recipes WHERE recipe_id = ?", (req.recipe_id,)).fetchone()
+        if not recipe:
+            raise HTTPException(status_code=404, detail="Receita não encontrada.")
+        seq = conn.execute("SELECT COUNT(*) + 1 AS n FROM work_orders").fetchone()["n"]
+        wo_id = f"OP-{seq:04d}"
+        conn.execute(
+            """
+            INSERT INTO work_orders (work_order_id, recipe_id, target_qty, fault_rate, status, created_by, created_at)
+            VALUES (?, ?, ?, ?, 'DISPATCHED', ?, ?)
+            """,
+            (wo_id, req.recipe_id, req.target_qty, req.fault_rate, session["username"], utc_now()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    mqtt_bridge.publish_work_order(
+        {
+            "command": "DISPATCH_OP",
+            "work_order_id": wo_id,
+            "recipe_id": recipe["recipe_id"],
+            "process_type": recipe["process_type"],
+            "target_qty": req.target_qty,
+            "fault_rate": req.fault_rate,
+            "params": json.loads(recipe["params_json"]),
+        }
+    )
+    return {"work_order_id": wo_id, "status": "DISPATCHED"}
+
+
+@app.post("/api/assets/{asset_id}/command")
+def send_packml_command(asset_id: str, req: PackMlCommandRequest, session: dict = Depends(require_session)):
+    cmd = req.command.upper()
+    if cmd not in ("START", "HOLD", "UNHOLD", "RESET", "ABORT"):
+        raise HTTPException(status_code=400, detail="Comando PackML inválido.")
+    mqtt_bridge.publish_packml_command(asset_id, cmd)
+    return {"sent": True, "asset_id": asset_id, "command": cmd}
+
+
+@app.get("/api/genealogy/{serial_number}")
+def genealogy(serial_number: str, session: dict = Depends(require_session)):
+    conn = get_conn()
+    try:
+        unit = conn.execute(
+            "SELECT * FROM serial_units WHERE serial_number = ?", (serial_number.strip(),)
+        ).fetchone()
+        events = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM execution_events WHERE serial_number = ? ORDER BY id ASC",
+                (serial_number.strip(),),
+            ).fetchall()
+        ]
+        if not unit and not events:
+            raise HTTPException(status_code=404, detail="Número de série não encontrado.")
+        return {"unit": dict(unit) if unit else None, "events": events}
+    finally:
+        conn.close()

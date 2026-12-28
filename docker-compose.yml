@@ -1,0 +1,70 @@
+# ==============================================================================
+# PRAXIS — Docker Compose (OPCIONAL)
+# O projeto foi projetado para rodar 100% nativamente no Windows via VS Code.
+# Este arquivo é apenas uma alternativa para deploy em servidores/terceiros.
+# ==============================================================================
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports:
+      - "1884:1884"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/data:/mosquitto/data
+    restart: unless-stopped
+
+  vision-service:
+    image: python:3.11-slim
+    working_dir: /app
+    volumes:
+      - ./vision-service-python:/app
+    command: sh -c "pip install -r requirements.txt && uvicorn vision_api:app --host 0.0.0.0 --port 8002"
+    ports:
+      - "8002:8002"
+    restart: unless-stopped
+
+  mes-core:
+    image: python:3.11-slim
+    working_dir: /app
+    volumes:
+      - ./mes-core-python:/app
+    env_file:
+      - .env
+    environment:
+      - MQTT_HOST=mosquitto
+    command: sh -c "pip install -r requirements.txt && uvicorn app:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+
+  ot-engine:
+    image: mcr.microsoft.com/dotnet/sdk:8.0
+    working_dir: /app
+    volumes:
+      - ./ot-engine-csharp:/app
+    env_file:
+      - .env
+    environment:
+      - MQTT_HOST=mosquitto
+      - OT_WS_HOST=0.0.0.0
+    command: dotnet run --no-launch-profile
+    ports:
+      - "5050:5050"
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+
+  twin-3d-web:
+    image: node:22-alpine
+    working_dir: /app
+    volumes:
+      - ./twin-3d-web:/app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0 --port 5173"
+    ports:
+      - "5173:5173"
+    depends_on:
+      - ot-engine
+    restart: unless-stopped
