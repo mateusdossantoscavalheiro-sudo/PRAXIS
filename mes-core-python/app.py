@@ -51,10 +51,20 @@ class RegisterRequest(BaseModel):
     role: str = "operator"
 
 
+# Realistic baseline defect rates (automotive manufacturing benchmarks):
+#   CNC machining/drilling: 3% - 8% scrap/internal rework (FPY 93% - 97%)
+#   Hydraulic stamping:     2% - 6% scrap/internal rework (FPY 90% - 97%)
+DEFAULT_RECIPE_FAULT_RATES = {
+    "REC-FUR-01": 0.045,  # 4.5% (~1 in 22 pcs)
+    "REC-USI-01": 0.060,  # 6.0% (~1 in 17 pcs)
+    "REC-EST-01": 0.040,  # 4.0% (~1 in 25 pcs)
+}
+
+
 class CreateWorkOrderRequest(BaseModel):
     recipe_id: str
     target_qty: int
-    fault_rate: float = 0.0
+    fault_rate: float | None = None
 
 
 class PackMlCommandRequest(BaseModel):
@@ -332,7 +342,12 @@ def dashboard(session: dict = Depends(require_session)):
 def create_work_order(req: CreateWorkOrderRequest, session: dict = Depends(require_session)):
     if req.target_qty <= 0 or req.target_qty > 500:
         raise HTTPException(status_code=400, detail="Quantidade deve estar entre 1 e 500.")
-    if not (0.0 <= req.fault_rate <= 1.0):
+    effective_fault_rate = (
+        DEFAULT_RECIPE_FAULT_RATES.get(req.recipe_id, 0.045)
+        if req.fault_rate is None
+        else float(req.fault_rate)
+    )
+    if not (0.0 <= effective_fault_rate <= 1.0):
         raise HTTPException(status_code=400, detail="fault_rate deve estar entre 0.0 e 1.0.")
 
     conn = get_conn()
@@ -364,7 +379,7 @@ def create_work_order(req: CreateWorkOrderRequest, session: dict = Depends(requi
             INSERT INTO work_orders (work_order_id, recipe_id, target_qty, fault_rate, status, created_by, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (wo_id, req.recipe_id, req.target_qty, req.fault_rate, initial_status, session["username"], utc_now()),
+            (wo_id, req.recipe_id, req.target_qty, effective_fault_rate, initial_status, session["username"], utc_now()),
         )
         conn.commit()
     finally:
@@ -378,13 +393,14 @@ def create_work_order(req: CreateWorkOrderRequest, session: dict = Depends(requi
                 "recipe_id": recipe["recipe_id"],
                 "process_type": recipe["process_type"],
                 "target_qty": req.target_qty,
-                "fault_rate": req.fault_rate,
+                "fault_rate": effective_fault_rate,
                 "params": json.loads(recipe["params_json"]),
             }
         )
     return {
         "work_order_id": wo_id,
         "status": initial_status,
+        "fault_rate": effective_fault_rate,
         "queued_behind": busy["work_order_id"] if busy else None,
     }
 

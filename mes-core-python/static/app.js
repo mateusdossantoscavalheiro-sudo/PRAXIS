@@ -285,7 +285,15 @@ function updateRecipePreview() {
   box.innerHTML = `<span class="param-tag"><span>ativo:</span><strong>${recipe.target_asset}</strong></span>${tags}`;
 }
 
-document.getElementById("recipeSelect").addEventListener("change", updateRecipePreview);
+document.getElementById("recipeSelect").addEventListener("change", () => {
+  updateRecipePreview();
+  if (!faultUserOverridden) {
+    const defaults = { "REC-FUR-01": 0.045, "REC-USI-01": 0.06, "REC-EST-01": 0.04 };
+    const sel = document.getElementById("recipeSelect").value;
+    faultRange.value = String(defaults[sel] ?? 0.045);
+    updateFaultBadge();
+  }
+});
 
 /* QUANTITY PRESET CHIPS & FAULT SLIDER */
 document.querySelectorAll("[data-qty]").forEach((btn) => {
@@ -295,12 +303,16 @@ document.querySelectorAll("[data-qty]").forEach((btn) => {
   });
 });
 
+let faultUserOverridden = false;
 const faultRange = document.getElementById("faultRange");
 const faultBadge = document.getElementById("faultBadge");
 function updateFaultBadge() {
-  const pct = Math.round(Number(faultRange.value) * 100);
+  const pct = Number((Number(faultRange.value) * 100).toFixed(1));
   if (pct === 0) {
     faultBadge.textContent = `0% · ${t("nominal")}`;
+    faultBadge.className = "pill mono pill-ok";
+  } else if (pct <= 10) {
+    faultBadge.textContent = `${pct}% · ${t("nominal")}`;
     faultBadge.className = "pill mono pill-ok";
   } else if (pct <= 35) {
     faultBadge.textContent = `${pct}% · ${t("moderate")}`;
@@ -310,7 +322,10 @@ function updateFaultBadge() {
     faultBadge.className = "pill mono pill-err";
   }
 }
-faultRange.addEventListener("input", updateFaultBadge);
+faultRange.addEventListener("input", () => {
+  faultUserOverridden = true;
+  updateFaultBadge();
+});
 
 /* WORK ORDERS FILTER & TABLE */
 document.querySelectorAll("#woFilterTabs .tab-btn").forEach((btn) => {
@@ -377,7 +392,7 @@ function renderWorkOrders(orders) {
             <span class="q-nok">${w.nok_qty} NOK</span>
           </div>
         </td>
-        <td class="mono">${Math.round((w.fault_rate || 0) * 100)}%</td>
+        <td class="mono">${Number(((w.fault_rate || 0) * 100).toFixed(1))}%</td>
         <td><span class="pill mono ${statusPill}">${w.status}</span>${reasonHtml}</td>
         <td>${w.created_by}</td>
         <td>${actionsHtml}</td>

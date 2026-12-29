@@ -10,7 +10,7 @@ foreach ($name in $targets) {
     }
 }
 
-$ports = @(8000, 8002, 5050, 5173, 1884)
+$ports = @(8003, 8002, 5050, 5173, 1884)
 foreach ($port in $ports) {
     $conns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     foreach ($c in $conns) {

@@ -32,9 +32,9 @@
       "problemMatcher": []
     },
     {
-      "label": "3 · MES Core (8000)",
+      "label": "3 · MES Core (8003)",
       "type": "shell",
-      "command": "uvicorn app:app --host 127.0.0.1 --port 8000 --reload",
+      "command": "uvicorn app:app --host 127.0.0.1 --port 8003 --reload",
       "options": {
         "cwd": "${workspaceFolder}/mes-core-python"
       },
@@ -81,7 +81,7 @@
       "dependsOn": [
         "1 · Mosquitto (1884)",
         "2 · OT Engine C# (5050)",
-        "3 · MES Core (8000)",
+        "3 · MES Core (8003)",
         "4 · Vision OpenCV (8002)",
         "5 · Digital Twin 3D (5173)"
       ],

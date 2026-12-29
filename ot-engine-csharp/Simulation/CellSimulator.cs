@@ -231,6 +231,17 @@ public sealed class CellSimulator
         ["robot_01"]    = (0.010, 0.6, 1.4, "8000-15000h", new[] { "INTERLOCK_ZONA_SEGURANCA", "FALHA_SINAL_GARRA" })
     };
 
+    // Taxas base realistas de defeito por processo (benchmarks automotivos:
+    // usinagem/furação CNC 3%–8%; estampagem 2%–6%; FPY típico 90%–97%).
+    // Aplicadas somente se o comando chegar com FaultRate negativo (ausente);
+    // valores explícitos >= 0 enviados pelo MES/NEXUS são sempre respeitados.
+    private static readonly Dictionary<string, double> DefaultProcessDefectRates = new()
+    {
+        ["FURACAO"]    = 0.045, // 4,5% (~1 em 22 peças)
+        ["USINAGEM"]   = 0.060, // 6,0% (~1 em 17 peças)
+        ["ESTAMPAGEM"] = 0.040  // 4,0% (~1 em 25 peças)
+    };
+
     private void StartNextUnit(ProcessChannel ch)
     {
         ch.UnitSeq++;
@@ -241,7 +252,9 @@ public sealed class CellSimulator
         ch.CurrentStepDuration = SampleStepDuration("LOAD", 2.8);
         ch.PartState = "RAW";
         ch.CurrentDefectCode = null;
-        ch.PhysicalDefectFlag = _rng.NextDouble() < (ch.ActiveOrder?.FaultRate ?? 0.0);
+        var baseRate = DefaultProcessDefectRates.GetValueOrDefault(ch.Profile.ProcessType, 0.045);
+        var orderRate = ch.ActiveOrder?.FaultRate ?? baseRate;
+        ch.PhysicalDefectFlag = _rng.NextDouble() < (orderRate < 0 ? baseRate : orderRate);
         ch.VisionPending = false;
     }
 
