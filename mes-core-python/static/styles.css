@@ -287,6 +287,19 @@ code {
   box-shadow: 0 6px 22px var(--accent-glow);
 }
 
+.btn-danger {
+  background: linear-gradient(135deg, var(--err), #b91c1c);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 4px 16px var(--err-soft);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: linear-gradient(135deg, #f87171, #dc2626);
+  border-color: transparent;
+  box-shadow: 0 6px 20px var(--err-soft);
+}
+
 .btn-ghost {
   background: transparent;
 }
@@ -429,6 +442,54 @@ label {
 .auth-panel-header p {
   margin: 0 0 20px;
   font-size: 12.5px;
+}
+
+.auth-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+
+.auth-mode-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 7px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.auth-mode-btn:hover {
+  color: var(--text);
+}
+
+.auth-mode-btn.active {
+  background: var(--accent-glow);
+  color: var(--accent);
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+.auth-mode-btn[data-auth-mode="delete"].active {
+  background: var(--err-soft);
+  color: var(--err);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.local-note {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  text-align: center;
 }
 
 .form-stack {

@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from dotenv import load_dotenv
@@ -13,11 +14,15 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 
 from auth import (
     SESSION_COOKIE_NAME,
+    VALID_ROLES,
+    WRITE_ROLES,
+    check_rate_limit,
+    clear_rate_limit,
     create_session_token,
     hash_password,
+    is_local_request,
     read_session,
     require_local_only,
-    require_session,
     verify_password,
 )
 from database import get_conn, init_db, utc_now
@@ -49,6 +54,89 @@ class RegisterRequest(BaseModel):
     username: str
     password: str
     role: str = "operator"
+
+
+class PublicRegisterRequest(BaseModel):
+    username: str
+    password: str
+    role: str = "viewer"
+
+
+class DeleteSelfRequest(BaseModel):
+    username: str
+    password: str
+
+
+def _resolve_active_session(request: Request) -> dict | None:
+    """
+    Valida o cookie assinado E confirma que a conta ainda existe no SQLite
+    (revogação imediata quando um usuário é excluído, mesmo se o mesmo username for recriado).
+    """
+    session = read_session(request)
+    if not session:
+        return None
+    username = session.get("username")
+    if not username:
+        return None
+    uid = session.get("uid")
+    conn = get_conn()
+    try:
+        if uid is not None:
+            row = conn.execute(
+                "SELECT id, username, role FROM users WHERE id = ? AND username = ?",
+                (uid, username),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id, username, role FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    return {"username": row["username"], "role": row["role"], "uid": row["id"]}
+
+
+def require_session(request: Request) -> dict:
+    session = _resolve_active_session(request)
+    if not session:
+        raise HTTPException(status_code=401, detail="Autenticação obrigatória.")
+    return session
+
+
+def require_write_role(session: dict = Depends(require_session)) -> dict:
+    if session["role"] not in WRITE_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail="Perfil somente leitura (viewer). Ação requer operator ou admin.",
+        )
+    return session
+
+
+def _create_account(username: str, password: str, role: str) -> dict:
+    clean_user = username.strip()
+    clean_role = role.strip().lower()
+    if len(clean_user) < 3:
+        raise HTTPException(status_code=400, detail="Usuário deve ter pelo menos 3 caracteres.")
+    if len(password) < 6:
+        raise HTTPException(status_code=400, detail="Senha deve ter pelo menos 6 caracteres.")
+    if clean_role not in VALID_ROLES:
+        allowed = ", ".join(sorted(VALID_ROLES))
+        raise HTTPException(status_code=400, detail=f"Perfil inválido. Permitidos: {allowed}.")
+
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+            (clean_user, hash_password(password), clean_role, utc_now()),
+        )
+        conn.commit()
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="Usuário já existe.")
+    finally:
+        conn.close()
+    return {"created": True, "username": clean_user, "role": clean_role}
 
 
 # Realistic baseline defect rates (automotive manufacturing benchmarks):
@@ -143,7 +231,8 @@ def local_admin_page():
           <label for="regRole">Nível de Permissão (ISA-95)</label>
           <select id="regRole" name="role">
             <option value="admin">admin — Supervisor de Planta / Engenharia</option>
-            <option value="operator">operator — Operador de Célula</option>
+            <option value="operator">operator — Operador de Célula / NEXUS</option>
+            <option value="viewer">viewer — Somente leitura (DROMOS / integrações)</option>
           </select>
         </div>
 
@@ -210,27 +299,75 @@ def local_admin_page():
 
 @app.post("/admin/register", dependencies=[Depends(require_local_only)])
 def admin_register(req: RegisterRequest):
+    return _create_account(req.username, req.password, req.role)
+
+
+@app.post("/api/auth/register", dependencies=[Depends(require_local_only)])
+def auth_register(req: PublicRegisterRequest, request: Request):
+    """Cria uma nova conta diretamente pela tela de login (restrito a 127.0.0.1 / ::1)."""
+    client_host = request.client.host if request.client else "unknown"
+    clean_user = req.username.strip()
+    if not check_rate_limit(client_host, f"reg:{clean_user}"):
+        raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 1 minuto.")
+    result = _create_account(clean_user, req.password, req.role)
+    clear_rate_limit(client_host, f"reg:{clean_user}")
+    return result
+
+
+@app.post("/api/auth/delete-self", dependencies=[Depends(require_local_only)])
+def auth_delete_self(req: DeleteSelfRequest, request: Request, response: Response):
+    """Exclui uma conta pela tela de login após validar a própria senha (127.0.0.1 / ::1)."""
+    client_host = request.client.host if request.client else "unknown"
+    clean_user = req.username.strip()
+    if not check_rate_limit(client_host, f"del:{clean_user}"):
+        raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 1 minuto.")
+
     conn = get_conn()
     try:
-        conn.execute(
-            "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
-            (req.username.strip(), hash_password(req.password), req.role, utc_now()),
-        )
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT id, username, password_hash, role FROM users WHERE username = ?",
+            (clean_user,),
+        ).fetchone()
+        if not row or not verify_password(req.password, row["password_hash"]):
+            conn.rollback()
+            raise HTTPException(status_code=401, detail="Usuário ou senha inválidos.")
+
+        if row["role"] == "admin":
+            admin_count = conn.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+            if admin_count <= 1:
+                conn.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail="Não é possível excluir a última conta admin.",
+                )
+
+        conn.execute("DELETE FROM users WHERE id = ?", (row["id"],))
         conn.commit()
-    except Exception:
-        raise HTTPException(status_code=409, detail="Usuário já existe.")
     finally:
         conn.close()
-    return {"created": True, "username": req.username}
+
+    clear_rate_limit(client_host, f"del:{clean_user}")
+    current_session = _resolve_active_session(request)
+    if request.cookies.get(SESSION_COOKIE_NAME) and (
+        current_session is None or current_session["username"] == row["username"]
+    ):
+        response.delete_cookie(SESSION_COOKIE_NAME)
+    return {"deleted": True, "username": row["username"], "role": row["role"]}
 
 
 @app.post("/api/auth/login")
-def login(req: LoginRequest, response: Response):
+def login(req: LoginRequest, request: Request, response: Response):
+    client_host = request.client.host if request.client else "unknown"
+    clean_user = req.username.strip()
+    if not check_rate_limit(client_host, clean_user):
+        raise HTTPException(status_code=429, detail="Muitas tentativas de login. Aguarde 1 minuto.")
+
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT username, password_hash, role FROM users WHERE username = ?",
-            (req.username.strip(),),
+            "SELECT id, username, password_hash, role FROM users WHERE username = ?",
+            (clean_user,),
         ).fetchone()
     finally:
         conn.close()
@@ -238,7 +375,8 @@ def login(req: LoginRequest, response: Response):
     if not row or not verify_password(req.password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Usuário ou senha inválidos.")
 
-    token = create_session_token(row["username"], row["role"])
+    clear_rate_limit(client_host, clean_user)
+    token = create_session_token(row["username"], row["role"], uid=row["id"])
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
@@ -256,10 +394,16 @@ def logout(response: Response):
 
 @app.get("/api/auth/me")
 def me(request: Request):
-    session = read_session(request)
+    local_ok = is_local_request(request)
+    session = _resolve_active_session(request)
     if not session:
-        return {"authenticated": False}
-    return {"authenticated": True, **session}
+        return {"authenticated": False, "local_registration_enabled": local_ok}
+    return {
+        "authenticated": True,
+        "username": session["username"],
+        "role": session["role"],
+        "local_registration_enabled": local_ok,
+    }
 
 
 @app.get("/api/dashboard")
@@ -339,7 +483,7 @@ def dashboard(session: dict = Depends(require_session)):
 
 
 @app.post("/api/work-orders")
-def create_work_order(req: CreateWorkOrderRequest, session: dict = Depends(require_session)):
+def create_work_order(req: CreateWorkOrderRequest, session: dict = Depends(require_write_role)):
     if req.target_qty <= 0 or req.target_qty > 500:
         raise HTTPException(status_code=400, detail="Quantidade deve estar entre 1 e 500.")
     effective_fault_rate = (
@@ -406,7 +550,7 @@ def create_work_order(req: CreateWorkOrderRequest, session: dict = Depends(requi
 
 
 @app.delete("/api/work-orders/{work_order_id}")
-def delete_work_order(work_order_id: str, session: dict = Depends(require_session)):
+def delete_work_order(work_order_id: str, session: dict = Depends(require_write_role)):
     """
     Regra de auditoria MES (IATF 16949): só permite excluir OP que ainda não produziu nenhuma peça
     e esteja em CREATED ou QUEUED.
@@ -429,7 +573,7 @@ def delete_work_order(work_order_id: str, session: dict = Depends(require_sessio
 
 
 @app.post("/api/work-orders/{work_order_id}/close")
-def close_work_order(work_order_id: str, req: CloseWorkOrderRequest, session: dict = Depends(require_session)):
+def close_work_order(work_order_id: str, req: CloseWorkOrderRequest, session: dict = Depends(require_write_role)):
     """
     Encerra uma OP incompleta/em andamento com justificativa obrigatória (SHORT_CLOSED ou ABORTED),
     enviando ABORT ao ativo se necessário e promovendo automaticamente a próxima OP QUEUED.
@@ -483,7 +627,7 @@ def close_work_order(work_order_id: str, req: CloseWorkOrderRequest, session: di
 
 
 @app.post("/api/assets/{asset_id}/command")
-def send_packml_command(asset_id: str, req: PackMlCommandRequest, session: dict = Depends(require_session)):
+def send_packml_command(asset_id: str, req: PackMlCommandRequest, session: dict = Depends(require_write_role)):
     cmd = req.command.upper()
     if cmd not in ("START", "HOLD", "UNHOLD", "RESET", "ABORT"):
         raise HTTPException(status_code=400, detail="Comando PackML inválido.")

@@ -20,6 +20,8 @@ let cachedUnits = [];
 let woFilter = "ALL";
 let snStatusFilter = "ALL";
 let rawJsonVisible = false;
+let localRegistrationEnabled = false;
+let authMode = "login"; // "login" | "register" | "delete"
 
 /* THEME PERSISTENCE */
 const savedTheme = localStorage.getItem("praxis_theme") || "dark";
@@ -68,6 +70,8 @@ if (langSelect) {
   langSelect.addEventListener("change", () => {
     setLang(langSelect.value);
     syncThemeLabel();
+    syncTogglePassLabel();
+    renderAuthModeUI();
     updateFaultBadge();
     if (cachedOrders.length) renderWorkOrders(cachedOrders);
     if (cachedUnits.length) renderRecentUnits(cachedUnits);
@@ -106,11 +110,84 @@ function showToast(message, type = "info") {
 }
 
 /* PASSWORD SHOW/HIDE */
-document.getElementById("togglePassBtn").addEventListener("click", (e) => {
+function syncTogglePassLabel() {
   const inp = document.getElementById("loginPass");
-  const isPass = inp.type === "password";
-  inp.type = isPass ? "text" : "password";
-  e.target.textContent = isPass ? "Ocultar" : "Mostrar";
+  const btn = document.getElementById("togglePassBtn");
+  if (!inp || !btn) return;
+  btn.textContent = inp.type === "password" ? t("show") : t("hide");
+}
+document.getElementById("togglePassBtn").addEventListener("click", () => {
+  const inp = document.getElementById("loginPass");
+  inp.type = inp.type === "password" ? "text" : "password";
+  syncTogglePassLabel();
+});
+
+/* LOGIN / CREATE / DELETE ACCOUNT MODE TABS (LOOPBACK ONLY) */
+function renderAuthModeUI() {
+  const tabs = document.getElementById("authModeTabs");
+  const roleField = document.getElementById("authRoleField");
+  const localNote = document.getElementById("authLocalNote");
+  const eyebrow = document.getElementById("authPanelEyebrow");
+  const title = document.getElementById("authPanelTitle");
+  const sub = document.getElementById("authPanelSub");
+  const passInput = document.getElementById("loginPass");
+  const submitBtn = document.getElementById("loginSubmitBtn");
+  const submitLabel = document.getElementById("loginSubmitLabel");
+  if (!tabs || !eyebrow || !title || !sub || !submitBtn || !submitLabel) return;
+
+  if (!localRegistrationEnabled) {
+    authMode = "login";
+  }
+  tabs.classList.toggle("hidden", !localRegistrationEnabled);
+  document.querySelectorAll(".auth-mode-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.authMode === authMode);
+  });
+
+  if (authMode === "register" && localRegistrationEnabled) {
+    eyebrow.textContent = t("auth_register_eyebrow");
+    title.textContent = t("auth_register_title");
+    sub.textContent = t("auth_register_desc");
+    roleField.classList.remove("hidden");
+    localNote.classList.remove("hidden");
+    passInput.setAttribute("autocomplete", "new-password");
+    submitLabel.textContent = t("auth_register_btn");
+    submitBtn.className = "btn btn-primary btn-block";
+  } else if (authMode === "delete" && localRegistrationEnabled) {
+    eyebrow.textContent = t("auth_delete_eyebrow");
+    title.textContent = t("auth_delete_title");
+    sub.textContent = t("auth_delete_desc");
+    roleField.classList.add("hidden");
+    localNote.classList.remove("hidden");
+    passInput.setAttribute("autocomplete", "current-password");
+    submitLabel.textContent = t("auth_delete_btn");
+    submitBtn.className = "btn btn-danger btn-block";
+  } else {
+    eyebrow.textContent = t("auth_panel_eyebrow");
+    title.textContent = t("auth_login_title");
+    sub.innerHTML = "";
+    const span = document.createElement("span");
+    span.textContent = t("auth_login_sub") + " ";
+    const link = document.createElement("a");
+    link.href = "/local-admin";
+    link.className = "inline-link";
+    link.textContent = "/local-admin";
+    sub.appendChild(span);
+    sub.appendChild(link);
+    sub.appendChild(document.createTextNode("."));
+    roleField.classList.add("hidden");
+    localNote.classList.add("hidden");
+    passInput.setAttribute("autocomplete", "current-password");
+    submitLabel.textContent = t("btn_login");
+    submitBtn.className = "btn btn-primary btn-block";
+  }
+}
+
+document.querySelectorAll(".auth-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    authMode = btn.dataset.authMode || "login";
+    document.getElementById("loginError").classList.add("hidden");
+    renderAuthModeUI();
+  });
 });
 
 /* AUTHENTICATION */
@@ -118,6 +195,7 @@ async function checkAuth() {
   try {
     const res = await fetch("/api/auth/me");
     const data = await res.json();
+    localRegistrationEnabled = Boolean(data.local_registration_enabled);
     if (data.authenticated) {
       loginView.classList.add("hidden");
       dashView.classList.remove("hidden");
@@ -133,6 +211,7 @@ async function checkAuth() {
       dashView.classList.add("hidden");
       userBadge.classList.add("hidden");
       logoutBtn.classList.add("hidden");
+      renderAuthModeUI();
       clearInterval(pollTimer);
     }
   } catch {
@@ -145,25 +224,67 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const errBox = document.getElementById("loginError");
   const btn = document.getElementById("loginSubmitBtn");
-  btn.disabled = true;
+  const username = document.getElementById("loginUser").value.trim();
+  const password = document.getElementById("loginPass").value;
   errBox.classList.add("hidden");
 
-  const fd = new FormData(e.target);
+  if (authMode === "delete" && localRegistrationEnabled) {
+    if (!confirm(`${t("auth_delete_confirm")} '${username}'?`)) return;
+  }
+
+  btn.disabled = true;
   try {
-    const res = await fetch("/api/auth/login", {
+    let endpoint = "/api/auth/login";
+    let payload = { username, password };
+    if (authMode === "register" && localRegistrationEnabled) {
+      endpoint = "/api/auth/register";
+      payload = {
+        username,
+        password,
+        role: document.getElementById("authRoleSelect").value,
+      };
+    } else if (authMode === "delete" && localRegistrationEnabled) {
+      endpoint = "/api/auth/delete-self";
+    }
+
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(Object.fromEntries(fd.entries())),
+      body: JSON.stringify(payload),
     });
-    if (res.ok) {
-      e.target.reset();
-      showToast("Sessão operacional iniciada.", "ok");
-      await checkAuth();
-    } else {
-      const err = await res.json();
-      errBox.textContent = err.detail || "Falha na autenticação.";
+    const data = await res.json();
+    if (!res.ok) {
+      errBox.className = "status-banner err";
+      errBox.textContent = data.detail || t("auth_err_generic");
       errBox.classList.remove("hidden");
+      return;
     }
+
+    if (authMode === "register" && localRegistrationEnabled) {
+      document.getElementById("loginPass").value = "";
+      errBox.className = "status-banner ok";
+      errBox.textContent = `${t("auth_register_ok")} '${data.username}' (${data.role}).`;
+      errBox.classList.remove("hidden");
+      showToast(`${t("auth_register_ok")} ${data.username}`, "ok");
+      return;
+    }
+
+    if (authMode === "delete" && localRegistrationEnabled) {
+      document.getElementById("loginPass").value = "";
+      errBox.className = "status-banner ok";
+      errBox.textContent = `${t("auth_delete_ok")} '${data.username}'.`;
+      errBox.classList.remove("hidden");
+      showToast(`${t("auth_delete_ok")} ${data.username}`, "ok");
+      return;
+    }
+
+    e.target.reset();
+    showToast("Sessão operacional iniciada.", "ok");
+    await checkAuth();
+  } catch {
+    errBox.className = "status-banner err";
+    errBox.textContent = t("auth_err_network");
+    errBox.classList.remove("hidden");
   } finally {
     btn.disabled = false;
   }

@@ -1,12 +1,21 @@
+from collections import defaultdict, deque
 import hashlib
 import hmac
 import os
 import secrets
+import time
 from fastapi import HTTPException, Request, status
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 SESSION_COOKIE_NAME = "praxis_session"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 12
+
+VALID_ROLES = {"admin", "operator", "viewer"}
+WRITE_ROLES = {"admin", "operator"}
+
+RATE_LIMIT_MAX = 5
+RATE_LIMIT_WINDOW_S = 60.0
+_auth_attempts: dict[str, deque[float]] = defaultdict(deque)
 
 
 def _get_secret() -> str:
@@ -32,8 +41,11 @@ def verify_password(password: str, stored_hash: str) -> bool:
     return hmac.compare_digest(dk.hex(), digest_hex)
 
 
-def create_session_token(username: str, role: str) -> str:
-    return _serializer().dumps({"username": username, "role": role})
+def create_session_token(username: str, role: str, uid: int | None = None) -> str:
+    payload: dict = {"username": username, "role": role}
+    if uid is not None:
+        payload["uid"] = uid
+    return _serializer().dumps(payload)
 
 
 def read_session(request: Request) -> dict | None:
@@ -53,14 +65,45 @@ def require_session(request: Request) -> dict:
     return session
 
 
-def require_local_only(request: Request) -> None:
+def is_local_request(request: Request) -> bool:
     """
-    Regra de segurança Cloudflare (Seção 5.6 do blueprint):
-    Cadastro/Admin aceita requisições SOMENTE de 127.0.0.1 / ::1
-    e SEM cabeçalhos de proxy externo (CF-Connecting-IP, X-Forwarded-For).
+    Regra de segurança Cloudflare (IEC 62443 Zona 3):
+    Cadastro/Exclusão local aceita requisições SOMENTE de 127.0.0.1 / ::1
+    e SEM cabeçalhos de proxy externo (CF-Connecting-IP, X-Forwarded-For, Forwarded).
     """
     client_host = request.client.host if request.client else ""
     if client_host not in ("127.0.0.1", "::1"):
+        return False
+    for header in ("CF-Connecting-IP", "X-Forwarded-For", "Forwarded"):
+        if request.headers.get(header):
+            return False
+    return True
+
+
+def require_local_only(request: Request) -> None:
+    client_host = request.client.host if request.client else ""
+    if client_host not in ("127.0.0.1", "::1"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acesso permitido apenas localmente.")
-    if request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cadastro bloqueado via proxy externo.")
+    for header in ("CF-Connecting-IP", "X-Forwarded-For", "Forwarded"):
+        if request.headers.get(header):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cadastro bloqueado via proxy externo.")
+
+
+def check_rate_limit(client_ip: str, bucket_key: str) -> bool:
+    key = f"{client_ip}:{bucket_key.strip().lower()}"
+    now = time.monotonic()
+    bucket = _auth_attempts[key]
+    while bucket and (now - bucket[0]) > RATE_LIMIT_WINDOW_S:
+        bucket.popleft()
+    if len(bucket) >= RATE_LIMIT_MAX:
+        return False
+    bucket.append(now)
+    return True
+
+
+def clear_rate_limit(client_ip: str, bucket_key: str) -> None:
+    _auth_attempts.pop(f"{client_ip}:{bucket_key.strip().lower()}", None)
+
+
+def reset_rate_limits() -> None:
+    _auth_attempts.clear()

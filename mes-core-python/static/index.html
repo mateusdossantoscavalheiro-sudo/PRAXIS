@@ -77,17 +77,23 @@
             <strong class="mono">SQLite 3 · Journal Mode WAL</strong>
           </div>
           <div class="spec-item">
-            <span class="spec-k">PROVISIONAMENTO</span>
-            <strong class="mono">Bloqueado Externamente (/local-admin)</strong>
+            <span class="spec-k" data-i18n="spec_prov_k">PROVISIONING</span>
+            <strong class="mono" data-i18n="spec_prov_v">Local Loopback Only (Login Tabs / /local-admin)</strong>
           </div>
         </div>
       </div>
 
       <form id="loginForm" class="auth-panel">
+        <div id="authModeTabs" class="auth-mode-tabs hidden" role="tablist">
+          <button type="button" class="auth-mode-btn active" data-auth-mode="login" data-i18n="auth_tab_login">Sign In</button>
+          <button type="button" class="auth-mode-btn" data-auth-mode="register" data-i18n="auth_tab_register">Create Account</button>
+          <button type="button" class="auth-mode-btn" data-auth-mode="delete" data-i18n="auth_tab_delete">Delete Account</button>
+        </div>
+
         <div class="auth-panel-header">
-          <span class="eyebrow" data-i18n="auth_panel_eyebrow">OPERATOR AUTHENTICATION</span>
-          <h1 data-i18n="auth_login_title">MES Panel Access</h1>
-          <p class="muted"><span data-i18n="auth_login_sub">Encrypted HttpOnly cookie session. First local setup at</span> <a href="/local-admin" class="inline-link">/local-admin</a>.</p>
+          <span class="eyebrow" id="authPanelEyebrow" data-i18n="auth_panel_eyebrow">OPERATOR AUTHENTICATION</span>
+          <h1 id="authPanelTitle" data-i18n="auth_login_title">MES Panel Access</h1>
+          <p class="muted" id="authPanelSub"><span data-i18n="auth_login_sub">Encrypted HttpOnly cookie session. First local setup at</span> <a href="/local-admin" class="inline-link">/local-admin</a>.</p>
         </div>
 
         <div class="form-stack">
@@ -104,9 +110,19 @@
             </div>
           </div>
 
+          <div class="field hidden" id="authRoleField">
+            <label for="authRoleSelect" data-i18n="lbl_role">Permission Role (ISA-95)</label>
+            <select id="authRoleSelect" name="role">
+              <option value="viewer" data-i18n="role_opt_viewer">viewer — Read-only (DROMOS / companions)</option>
+              <option value="operator" data-i18n="role_opt_operator">operator — Cell execution / NEXUS</option>
+              <option value="admin" data-i18n="role_opt_admin">admin — Plant Supervisor / Engineering</option>
+            </select>
+          </div>
+
           <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn">
-            <span data-i18n="btn_login">Start Operational Session</span>
+            <span id="loginSubmitLabel" data-i18n="btn_login">Start Operational Session</span>
           </button>
+          <div id="authLocalNote" class="local-note hidden" data-i18n="auth_local_only_hint">Local loopback (127.0.0.1 / ::1) only · Proxy headers blocked (403)</div>
           <div id="loginError" class="status-banner err hidden"></div>
         </div>
       </form>

@@ -24,15 +24,17 @@ Runs **100% natively on Windows via VS Code (no Docker required)** and **without
 9. [3D Scene, Models, Defects & Computer Vision](#9-3d-scene-models-defects--computer-vision)
 10. [Secure External Exposure (Cloudflare Tunnel)](#10-secure-external-exposure-cloudflare-tunnel)
 11. [Docker Compose (Optional)](#11-docker-compose-optional)
+12. [Ecosystem Integration — NEXUS & DROMOS](#12-ecosystem-integration--nexus--dromos)
 
 ---
 
 ## 1. Architecture (ISA-95 / IEC 62443)
 
 - **Zone 3 (IT — Level 3): `mes-core-python/`** — FastAPI + SQLite (`WAL`) + Industrial Dark Mode Cockpit (Light Mode toggle persisted in `localStorage`).
-  - Control-room styled login terminal and `/local-admin` user provisioning page.
+  - Control-room styled login terminal with local-only **`Sign In` / `Create Account` / `Delete Account`** tabs (loopback `127.0.0.1` / `::1` only) and the legacy `/local-admin` provisioning page.
   - Animated SVG radial gauges for OEE, Availability, Performance, and Quality; recipe parameter preview; work-order filters; compact serial selector (`<select>`) with `All / OK / NOK` filters; and a **Visual Genealogy Timeline** (with raw JSON toggle).
-  - Session protected by `HttpOnly` signed cookies. User registration (`/local-admin` and `/admin/register`) is **blocked externally** (requires `127.0.0.1` / `::1` and absence of `CF-Connecting-IP` / `X-Forwarded-For`).
+  - Session protected by `HttpOnly` signed cookies (containing user ID) verified against SQLite so deleted accounts lose access immediately. Roles supported: **`admin`**, **`operator`**, and read-only **`viewer`**.
+  - Account registration and self-deletion (`/api/auth/register`, `/api/auth/delete-self`, `/local-admin`, and `/admin/register`) are **blocked externally** (requires `127.0.0.1` / `::1` and absence of `CF-Connecting-IP` / `X-Forwarded-For` / `Forwarded`), with `5/min` rate limiting and a **last-admin protection guard**.
   - Publishes `STATE` and `DCMD`; consumes `NBIRTH`/`NDEATH`/`DBIRTH`/`DDEATH`/`DDATA`.
 - **Zone 2 (Local DMZ): `mosquitto/`** — Eclipse Mosquitto on port `1884` with mandatory authentication and strict `acl.conf`.
 - **Zone 1 (Local OT — Levels 0/1/2):**
@@ -141,9 +143,16 @@ Run one command per terminal from the repository root (`PRAXIS`):
 
 ## 6. Validation Tests
 
-### Test external block on `/local-admin` (must return `403 Forbidden`)
+### Test external block on local account endpoints (must return `403 Forbidden`)
 ```powershell
 curl.exe -i -H "CF-Connecting-IP: 203.0.113.10" http://127.0.0.1:8003/local-admin
+curl.exe -i -X POST -H "CF-Connecting-IP: 203.0.113.10" -H "Content-Type: application/json" -d "{\"username\":\"test_u\",\"password\":\"Secret123\",\"role\":\"viewer\"}" http://127.0.0.1:8003/api/auth/register
+curl.exe -i -X POST -H "X-Forwarded-For: 198.51.100.4" -H "Content-Type: application/json" -d "{\"username\":\"test_u\",\"password\":\"Secret123\"}" http://127.0.0.1:8003/api/auth/delete-self
+```
+
+### Run Account Management, RBAC & Loopback Tests
+```powershell
+python -m pytest mes-core-python/tests/test_account_management.py -v
 ```
 
 ### Dispatch a Work Order via CLI (without MES)
@@ -164,7 +173,9 @@ python vision-service-python/test_vision.py
 - **`running scripts is disabled on this system` when running `.ps1`:**
   Use `powershell -ExecutionPolicy Bypass -File .\mosquitto\setup_passwd.ps1` (or `npm.cmd` instead of `npm`).
 - **`Invalid username or password` at `http://127.0.0.1:8003`:**
-  `/` is **login only**. Create the first user at `http://127.0.0.1:8003/local-admin`.
+  On localhost (`127.0.0.1` / `::1`), use the **Create Account** tab directly on the login page (or `/local-admin`). Accounts can also be permanently removed from the **Delete Account** tab after entering their username and password.
+- **`403 Forbidden` when dispatching work orders or sending PackML commands:**
+  Accounts with the **`viewer`** role are strictly read-only (intended for `DROMOS` and monitoring integrations). Use an **`operator`** or **`admin`** account to dispatch/close work orders or send PackML commands.
 - **`ModuleNotFoundError: No module named 'cv2'` (or `fastapi`, `paho`):**
   Install using the same Python interpreter:
   `python -m pip install -r vision-service-python/requirements.txt`
@@ -255,7 +266,7 @@ Create users locally at `http://127.0.0.1:8003/local-admin` before exposing only
 cloudflared tunnel --url http://127.0.0.1:8003
 ```
 
-Requests arriving through the tunnel include `CF-Connecting-IP` and are **automatically blocked (`403 Forbidden`)** on `/local-admin` and `/admin/register`.
+Requests arriving through the tunnel include `CF-Connecting-IP` (or `X-Forwarded-For` / `Forwarded`), so the login page automatically hides the **Create Account** / **Delete Account** tabs and **all local provisioning endpoints return `403 Forbidden`** (`/local-admin`, `/admin/register`, `/api/auth/register`, and `/api/auth/delete-self`).
 
 ---
 
@@ -268,19 +279,41 @@ docker compose up -d
 
 ---
 
-## 12. Ecosystem Integration — NEXUS (Level 4 Order Orchestrator & APS)
+## 12. Ecosystem Integration — NEXUS & DROMOS
 
-**PRAXIS** executes Work Orders (`OPs`) dispatched by **NEXUS** (*Level 4 Order Orchestrator & APS*) without changing any internal `PRAXIS` logic, MQTT ACLs, or 3D/OpenCV code. `PRAXIS` MES Core runs on port **`8003`** so it never collides with **`VIGILIA`** on **`8000`**.
+**PRAXIS** executes Work Orders (`OPs`) dispatched by **NEXUS** (*Level 4 Order Orchestrator & APS*) and exposes read-only cell status to **DROMOS // AMR v3** (*Autonomous AMR Fleet Control Tower*) without changing any internal MQTT ACLs or 3D/OpenCV code.
 
-### Port Map Across the Integrated Trio
+### Local Login-Page Account Management (Create & Delete)
+
+When accessed directly on **`http://127.0.0.1:8003`** (or `http://[::1]:8003`) without proxy headers (`CF-Connecting-IP`, `X-Forwarded-For`, `Forwarded`), the login panel displays three segmented tabs (4-language i18n: `EN / PT-BR / ES / DE`):
+
+| Tab / Endpoint | Access Guard | Behavior |
+| :--- | :--- | :--- |
+| **Sign In** (`POST /api/auth/login`) | Public + `5/min` rate limit (cleared on success) | Issues signed `HttpOnly` cookie (`praxis_session`) bound to user `id` |
+| **Create Account** (`POST /api/auth/register`) | Loopback only (`403` remotely / via proxy) | Username ≥ 3 chars, password ≥ 6 chars, role `viewer` (default), `operator`, or `admin` (`409` on duplicate) |
+| **Delete Account** (`POST /api/auth/delete-self`) | Loopback only + password check + confirmation prompt | Permanently removes the account, blocks deleting the last remaining `admin` (`409`), and **immediately revokes** active sessions (even if the same username is later re-created) |
+
+Legacy `/local-admin` and `POST /admin/register` remain available (loopback only, default role `operator`, now also supporting `viewer`). `GET /api/auth/me` exposes `local_registration_enabled` so the UI automatically hides the Create/Delete tabs on external/tunneled access.
+
+#### Role Matrix (ISA-95)
+
+| Role | Read (`GET /api/dashboard`, `/api/genealogy/{sn}`) | Write (`POST/DELETE /api/work-orders`, `/close`, PackML commands) | Typical Ecosystem Use |
+| :--- | :---: | :---: | :--- |
+| **`viewer`** | Yes | No (`403 Forbidden`) | **DROMOS** read-only Andon / cell telemetry polling |
+| **`operator`** | Yes | Yes | **NEXUS** (`nexus_bot`) & shop-floor cell operators |
+| **`admin`** | Yes | Yes | Plant supervisor / engineering (at least 1 must remain) |
+
+### Port Map Across the Integrated Ecosystem
 
 | System | Role | Address |
 | :--- | :--- | :--- |
 | **VIGILIA** | Level 2/3 UNS & read-only plant health advisor | `http://127.0.0.1:8000` |
-| **PRAXIS** | Level 3 MES execution, 3D Digital Twin & OpenCV Vision | `http://127.0.0.1:8003` (`5173` / `8002` / `5050` / `1884`) |
+| **PRAXIS Vision** | OpenCV geometric inspection service | `http://127.0.0.1:8002` |
+| **PRAXIS** | Level 3 MES execution, 3D Digital Twin & Sparkplug B MQTT | `http://127.0.0.1:8003` (WS `5050`, 3D `5173`, MQTT `1884`) |
 | **NEXUS** | Level 4 `.txt` order intake, batch splitting, rework & receipts | `http://127.0.0.1:8050` |
+| **DROMOS // AMR v3** | Autonomous AMR Fleet Control Tower (VDA 5050 v2.x, `WHCA*`) | `http://127.0.0.1:8060` (MQTT `1885` optional) |
 
-### Step-by-Step Integration (Windows PowerShell)
+### Step-by-Step Integration — NEXUS + PRAXIS + VIGILIA (Windows PowerShell)
 
 1. **Start `PRAXIS` (MES Core on `8003`):**
    - Press **`Ctrl + Shift + B`** (`PRAXIS: Start All`) in VS Code, or run:
@@ -288,7 +321,7 @@ docker compose up -d
      powershell -ExecutionPolicy Bypass -File .\start_local.ps1
      ```
 2. **Create a dedicated `NEXUS` account inside `PRAXIS`:**
-   - Open **`http://127.0.0.1:8003/local-admin`** (local loopback only).
+   - Open **`http://127.0.0.1:8003`** and switch to the **Create Account** tab (or visit **`http://127.0.0.1:8003/local-admin`**).
    - Register a user such as **`nexus_bot`** with role **`operator`** and choose a strong password.
 3. **Start `VIGILIA` on port `8000`** (Minimal Mode, Full Plant, or Docker Compose) and note your `VIGILIA` login credentials.
 4. **Configure `NEXUS/.env`:**
@@ -323,4 +356,32 @@ docker compose up -d
    - If `PRAXIS` reports scrap (`NOK`), **NEXUS** automatically spawns a `REWORK` OP for the exact deficit (up to `max_rework_cycles`).
    - Once `total_ok >= target_quantity`, **NEXUS** issues the immutable **Fulfillment Receipt** (JSON + printable HTML/PDF).
 
-**Validated live:** `NEXUS` dispatched `PED-2026-LIVE` (`OP-0034`, `4/4 OK`, receipt `RCP-PED-2026-LIVE`), risk-split `PED-2026-0042` (`20 pcs`) into two sequential `10`-piece work orders (`OP-0035` → `OP-0036`) on the **3D Digital Twin**, executed bilateral cancellation propagating `ABORTED` + `Reason: PRIORITY_CHANGE` (`OP-0053`), and recovered real automotive-rate defects (`4 NOK` across `OP-0055`/`OP-0056`) via targeted rework OPs (`OP-0057`/`OP-0058` → `39/39 OK`, receipt `RCP-PED-2026-TRIO67`).
+### Connecting DROMOS // AMR v3 (`:8060`) — Read-Only Companion Integration
+
+**DROMOS** integrates read-only with both **`PRAXIS (:8003)`** (for Andon `WALL_PANEL` and `PRAXIS_CELL` live status via `POST /api/auth/login` + `GET /api/dashboard`) and **`NEXUS (:8050)`** (for Pull/Kanban receipt ingestion via `GET /api/v1/orders` and receipts).
+
+1. **Create a read-only `viewer` account in `PRAXIS` (`http://127.0.0.1:8003`):**
+   - Open the **Create Account** tab on the login page, select **`viewer`**, and register a user such as **`dromos_view`**.
+2. **Create a read-only `viewer` account in `NEXUS` (`http://127.0.0.1:8050`):**
+   - Use the **Create Account** tab on the `NEXUS` login page (loopback only) with role **`viewer`**.
+3. **Configure `DROMOS/.env`:**
+   ```env
+   NEXUS_API_URL=http://127.0.0.1:8050
+   NEXUS_USERNAME=dromos_view
+   NEXUS_PASSWORD=your_nexus_viewer_password
+   NEXUS_MOCK_MODE=false
+
+   PRAXIS_SYNC_ENABLED=true
+   PRAXIS_API_URL=http://127.0.0.1:8003
+   PRAXIS_USERNAME=dromos_view
+   PRAXIS_PASSWORD=your_praxis_viewer_password
+   PRAXIS_TIMEOUT_SEC=1.5
+   ```
+4. **Start `DROMOS` (`:8060`):**
+   ```powershell
+   cd ..\DROMOS
+   python -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8060 --reload
+   ```
+   When validating temporarily, you can quickly create or remove test accounts right from the **Create Account** / **Delete Account** tabs on both the `PRAXIS` and `NEXUS` login screens.
+
+**Validated live (NEXUS ↔ PRAXIS ↔ VIGILIA):** `NEXUS` dispatched `PED-2026-LIVE` (`OP-0034`, `4/4 OK`, receipt `RCP-PED-2026-LIVE`), risk-split `PED-2026-0042` (`20 pcs`) into two sequential `10`-piece work orders (`OP-0035` → `OP-0036`) on the **3D Digital Twin**, executed bilateral cancellation propagating `ABORTED` + `Reason: PRIORITY_CHANGE` (`OP-0053`), and recovered real automotive-rate defects (`4 NOK` across `OP-0055`/`OP-0056`) via targeted rework OPs (`OP-0057`/`OP-0058` → `39/39 OK`, receipt `RCP-PED-2026-TRIO67`).
